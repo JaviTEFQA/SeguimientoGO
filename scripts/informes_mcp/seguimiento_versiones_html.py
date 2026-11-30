@@ -1,15 +1,18 @@
 # -*- coding: utf-8 -*-
-"""Convierte la salida markdown de seguimiento_versiones.py (26.11.100) en una página para claude.ai.
+"""Convierte la salida markdown de seguimiento_versiones.py (26.11.100 o la de --version) en una página para claude.ai.
 
 La página no lleva esqueleto <html>/<body> (lo pone claude.ai al publicar): un resumen por
-plataforma con la barra de ejecuciones, los avisos comunes y una pestaña por plataforma con
-sus tablas A (US no cerradas), B (bugs en Resolved) y C (diseño pendiente). Con --diario
-añade delante la pestaña "Ejecuciones diarias" (hoy por persona, totales y desglose por label).
+plataforma con la barra de TCs con ejecución, los avisos comunes y una pestaña por plataforma con
+sus tablas E (avance de todas las US, % Passed sobre TCs con ejecución), A (US no cerradas),
+B (bugs en Resolved) y C (diseño pendiente). Con --diario
+añade delante la pestaña "Ejecuciones diarias" (hoy por persona, totales y desglose por label) y con
+--gospecs añade al final la pestaña "GOSPECS" (fragmento de seguimiento_gospecs.py --fragmento).
 
 Uso:
     python scripts/informes_mcp/seguimiento_versiones.py android ios pcbff11 tvos chromecast > corte.md
     python scripts/informes_mcp/seguimiento_diario.py --version 26.11.100 --labels ... --solo-ejecuciones > diario.md
     python scripts/informes_mcp/seguimiento_versiones_html.py corte.md pagina.html [titulares.json] [--diario diario.md]
+        [--version 27.03.100] [--gospecs gospecs.html]
 """
 import argparse
 import json
@@ -22,16 +25,19 @@ _ap.add_argument("entrada")
 _ap.add_argument("salida")
 _ap.add_argument("titulares", nargs="?")
 _ap.add_argument("--diario", help="salida de seguimiento_diario.py --solo-ejecuciones")
+_ap.add_argument("--version", default="26.11.100")
+_ap.add_argument("--gospecs", help="fragmento HTML de seguimiento_gospecs.py --fragmento")
 _args = _ap.parse_args()
 ENTRADA, SALIDA, TITULARES_JSON, DIARIO = _args.entrada, _args.salida, _args.titulares, _args.diario
+VERSION, GOSPECS = _args.version, _args.gospecs
 JIRA = "https://jira.tid.es/browse/"
 
 PLATS = [  # (id de pestaña, título en el md, nombre corto)
-    ("android", "26.11.100 · Android", "Android"),
-    ("ios", "26.11.100 · iOS", "iOS"),
-    ("pc", "26.11.100 · PC Client + GoBFF", "PC + BFF"),
-    ("tvos", "26.11.100 · tvOS", "tvOS"),
-    ("chromecast", "26.11.100 · Chromecast", "Chromecast"),
+    ("android", f"{VERSION} · Android", "Android"),
+    ("ios", f"{VERSION} · iOS", "iOS"),
+    ("pc", f"{VERSION} · PC Client + GoBFF", "PC + BFF"),
+    ("tvos", f"{VERSION} · tvOS", "tvOS"),
+    ("chromecast", f"{VERSION} · Chromecast", "Chromecast"),
 ]
 # Titulares (redactados a mano en cada corte): {"global": [...], "plataformas": {id: [...]}, "notas": {id: "..."}}
 # Admiten HTML en línea (<b>); las claves de Jira se enlazan solas. Sin fichero, la página sale sin titulares.
@@ -67,7 +73,7 @@ def fmt(cab, val):
         return f'<td class="mut"><i>{escape(v.strip("*"))}</i></td>'
     if cab in ("Estado", "Estado US"):
         return f"<td>{badge(v)}</td>"
-    if cab == "[TPM] Spec" and " " in v:  # "GOSPECS-4909 Closed": enlace a la subtarea + estado
+    if cab in ("[TPM] Spec", "Automation Test") and " " in v:  # "GOSPECS-4909 Closed": enlace a la subtarea + estado
         k, st = v.split(" ", 1)
         return f'<td><a class="k" href="{JIRA}{escape(k)}">{escape(k)}</a> {badge(st)}</td>'
     cls = {"P": "nok", "Passed": "nok", "Hoy P": "nok", "F": "nbad", "Failed": "nbad", "Hoy F": "nbad",
@@ -84,13 +90,80 @@ def fmt(cab, val):
     return f"<td{cls}>{h}</td>"
 
 
+# Ayuda de cada cabecera al pasar el puntero (pedido del usuario el 05/11/2026). En las tablas de US
+# las cifras son TCs contados por su última ejecución; en las del diario, ejecuciones.
+AYUDA = {
+    "US": "User Story de Jira",
+    "Estado": "Estado actual en Jira",
+    "Estado US": "Estado actual de la User Story",
+    "Plat.": "Plataforma de la User Story",
+    "Asunto": "Título en Jira",
+    "QA ejecución": "Dueño de la subtarea [QA] US Test Execution de la US",
+    "Automation Test": "Subtarea [DEV] Automation Test de la US y su estado",
+    "TCs": "Test Cases enlazados a la US (enlace Tests)",
+    "TCs con ejec.": "Test Cases de la US que tienen al menos una ejecución de la campaña",
+    "P": "TCs cuya última ejecución está en Passed",
+    "F": "TCs cuya última ejecución está en Failed",
+    "I": "TCs cuya última ejecución está en Impeded",
+    "Pe": "TCs cuya última ejecución está en Pending (creada pero sin ejecutar)",
+    "Sin eje.": "TCs de la US sin ninguna ejecución de la campaña",
+    "% P": "Passed sobre el total",
+    "Sin ejec. (auto)": "TCs sin ejecución pero automatizados en la plataforma y no End2End ni Integration: cuentan como Passed en % P + auto",
+    "Sin ejec. (manual)": "TCs sin ejecución y sin automatizar: falta crear o ejecutar su prueba manual",
+    "% P + auto": "Passed sobre todos los TCs de la US, contando como Passed los automatizados sin ejecución",
+    "Bugs sin cerrar": "Bugs y Sub-Bugs de la US que no están en Closed",
+    "Bug": "Bug o Sub-Bug de Jira",
+    "Tipo": "Bug o Sub-Bug",
+    "Comp.": "Componente en Jira",
+    "Fix": "Fix Version del bug",
+    "US padre": "User Story de la que cuelga el Sub-Bug",
+    "Verifica": "Quién debe verificar el bug (QA de la US o, si no hay, el reporter)",
+    "Actualizado": "Fecha de la última actualización en Jira",
+    "Subtarea diseño": "Subtarea [QA] US Test Design de la US",
+    "Asignada a": "Dueño de la subtarea de diseño",
+    "TCs ya enlazados": "Test Cases ya enlazados a la US aunque el diseño no esté cerrado",
+    "GOSPECS": "Especificación de la que depende la US (enlace Depends)",
+    "[TPM] Spec": "Subtarea [TPM] US Specification del GOSPECS y su estado",
+    "Persona": "Dueño de la ejecución; sin assignee se hereda de la subtarea [QA] US Test Execution",
+    "Passed": "Ejecuciones en Passed",
+    "Failed": "Ejecuciones en Failed",
+    "Impeded": "Ejecuciones en Impeded",
+    "Pending": "Ejecuciones creadas sin ejecutar",
+    "Total": "Suma de las ejecuciones de la fila",
+    "% Passed": "Passed sobre las ejecutadas hoy",
+    "% F": "Failed sobre el total",
+    "% I": "Impeded sobre el total",
+    "% Pe": "Pending sobre el total",
+    "Δ misma hora": "Diferencia con el día laborable anterior a la misma hora",
+    "Label": "Label de campaña de la plataforma",
+    "Hoy P": "Ejecuciones pasadas a Passed hoy",
+    "Hoy F": "Ejecuciones pasadas a Failed hoy",
+    "Hoy I": "Ejecuciones pasadas a Impeded hoy",
+    "Hoy total": "Ejecuciones hechas hoy",
+    "Total campaña": "Todas las ejecuciones con el label",
+}
+
+
+def ayuda(cab):
+    if cab in AYUDA:
+        return AYUDA[cab]
+    if " hasta " in cab:
+        return "Ejecuciones del día laborable anterior hasta la misma hora que el corte de hoy"
+    if cab.endswith(" completo"):
+        return "Ejecuciones de todo el día laborable anterior"
+    if cab.startswith("Δ desde cierre"):
+        return "Cambio de cada estado desde el cierre del día laborable anterior"
+    return ""
+
+
 def tabla(md):
     filas = [l for l in md.splitlines() if l.startswith("|")]
     if len(filas) < 3:
         return '<p class="vacio">Nada en esta sección.</p>'
     cabs = [c.strip() for c in filas[0].strip("|").split("|")]
     quitar = {"Plat."} if len({l.split("|")[3].strip() for l in filas[2:] if len(l.split("|")) > 3}) <= 1 else set()
-    th = "".join(f"<th>{escape(c)}</th>" for c in cabs if c not in quitar)
+    th = "".join(f'<th title="{escape(ayuda(c))}">{escape(c)}</th>' if ayuda(c) else f"<th>{escape(c)}</th>"
+                 for c in cabs if c not in quitar)
     trs = []
     for l in filas[2:]:
         vals = [c for c in l.strip().strip("|").split("|")]
@@ -108,8 +181,12 @@ def seccion(md, letra):
 
 def cifras(md):
     d = {}
-    m = re.search(r"Passed (\d+).*?Failed (\d+).*?Impeded (\d+).*?Pending (\d+)", md)
+    # TCs con ejecución de todas las US (cerradas incluidas), por su última ejecución: lo mismo que la tabla E
+    m = re.search(r"^- TCs con ejecución.*?Passed (\d+).*?Failed (\d+).*?Impeded (\d+).*?Pending (\d+)", md, re.M)
     d["P"], d["F"], d["I"], d["Pe"] = (int(x) for x in m.groups()) if m else (0, 0, 0, 0)
+    # Todos los TCs de todas las US, con los que no tienen ejecución contados como Passed (automatizados)
+    m = re.search(r"^- Todos los TCs.*?\((\d+)\): Passed (\d+)", md, re.M)
+    d["todos"], d["P_auto"] = (int(m.group(1)), int(m.group(2))) if m else (0, 0)
     m = re.search(r"- US: (\d+) total", md); d["us"] = int(m.group(1)) if m else 0
     m = re.search(r"User Stories no cerradas \((\d+) de", md); d["abiertas"] = int(m.group(1)) if m else 0
     m = re.search(r"Bugs en Resolved: (\d+)", md); d["bugs"] = int(m.group(1)) if m else 0
@@ -157,7 +234,7 @@ if DIARIO:
     tits = "".join(f"<li>{enlazar(t)}</li>" for t in TITULARES.get("diario", []))
     botones.append('<button type="button" role="tab" class="tab" id="tab-diario" data-tab="diario" aria-selected="true">Ejecuciones diarias</button>')
     paneles.append(f'<div class="panel" role="tabpanel" id="panel-diario" aria-labelledby="tab-diario">'
-                   f'<h2>Ejecuciones diarias · 26.11.100</h2>'
+                   f'<h2>Ejecuciones diarias · {VERSION}</h2>'
                    f'<p class="sub">{escape(mc.group(1)) if mc else ""} · comparación con el día laborable anterior a la misma hora</p>'
                    f'{f"<ul class=\"tit\">{tits}</ul>" if tits else ""}{"".join(partes)}</div>')
 
@@ -170,12 +247,15 @@ for i, (pid, tit, corto) in enumerate(PLATS):
 <span class="cn">{corto}</span>
 <span class="big">{pct}<small> Passed</small></span>
 {barra(d)}
-<span class="meta">{tot} ejecuciones · {d["P"]} P · {d["F"]} F · {d["I"]} I · {d["Pe"]} Pe</span>
+<span class="meta">{tot} TCs con ejecución · {d["P"]} P · {d["F"]} F · {d["I"]} I · {d["Pe"]} Pe</span>
+<span class="auto">{(f'{d["P_auto"] * 100 / d["todos"]:.1f}'.replace(".", ",") + " %") if d["todos"] else "—"}<small> Passed + automatizados · {d["P_auto"]} de {d["todos"]} TCs</small></span>
 <dl><div><dt>US abiertas</dt><dd>{d["abiertas"]} / {d["us"]}</dd></div><div><dt>Bugs Resolved</dt><dd>{d["bugs"]}</dd></div>
 <div><dt>Diseño pendiente</dt><dd>{d["dis"]}{f' <em>({d["dis_sin"]} sin asignar)</em>' if d["dis_sin"] else ""}</dd></div></dl></button>''')
     botones.append(f'<button type="button" role="tab" class="tab" id="tab-{pid}" data-tab="{pid}" aria-selected="{"true" if pid == PRIMERA else "false"}">{corto}</button>')
     secs = []
-    for letra, nombre in (("A", "User Stories no cerradas"), ("B", "Bugs y Sub-Bugs en Resolved"), ("C", "Diseño de pruebas pendiente")):
+    # US no cerradas primero (pedido del usuario el 26/11/2026)
+    for letra, nombre in (("A", "User Stories no cerradas"), ("E", "Avance de todas las User Stories"),
+                          ("B", "Bugs y Sub-Bugs en Resolved"), ("C", "Diseño de pruebas pendiente")):
         t, cuerpo = seccion(md, letra)
         n = re.search(r"\(([^)]*)\)\s*$", t)
         nota = f'<p class="nota">{escape(NOTAS[pid])}</p>' if letra == "B" and pid in NOTAS else ""
@@ -184,9 +264,16 @@ for i, (pid, tit, corto) in enumerate(PLATS):
     paneles.append(f'<div class="panel" role="tabpanel" id="panel-{pid}" aria-labelledby="tab-{pid}"{"" if pid == PRIMERA else " hidden"}>'
                    f'<h2>{escape(tit)}</h2>{f'<ul class="tit">{tits}</ul>' if tits else ""}{"".join(secs)}</div>')
 
+if GOSPECS:
+    botones.append('<button type="button" role="tab" class="tab" id="tab-gospecs" data-tab="gospecs" aria-selected="false">GOSPECS</button>')
+    tits = "".join(f"<li>{enlazar(t)}</li>" for t in TITULARES.get("gospecs", []))
+    paneles.append(f'<div class="panel" role="tabpanel" id="panel-gospecs" aria-labelledby="tab-gospecs" hidden>'
+                   f'<h2>{VERSION} · GOSPECS</h2>{f"<ul class=\"tit\">{tits}</ul>" if tits else ""}'
+                   f'{open(GOSPECS, encoding="utf-8").read()}</div>')
+
 corte = datetime.now().strftime("%d/%m/%Y %H:%M")
 
-html = f"""<title>Seguimiento 26.11.100</title>
+html = f"""<title>Seguimiento {VERSION}</title>
 <style>
 /* Layout: cinco tarjetas de plataforma (resumen y acceso), avisos comunes y una pestaña por plataforma con sus tablas */
 :root{{--bg:#f4f6f8;--card:#fff;--fg:#1b2230;--mut:#5f6879;--line:#dfe3e9;--acc:#2754c5;--accbg:#e8eefc;
@@ -209,6 +296,7 @@ h1{{font-size:24px;margin:0;text-wrap:balance}}h2{{font-size:18px;margin:0}}h3{{
 .bar{{display:flex;height:8px;border-radius:4px;overflow:hidden;background:var(--sPe)}}.bar i{{display:block;height:100%}}.bar.vacia{{background:var(--na)}}
 .sP{{background:var(--sP)}}.sF{{background:var(--sF)}}.sI{{background:var(--sI)}}.sPe{{background:var(--sPe)}}
 .meta{{font-size:12px;color:var(--mut);font-variant-numeric:tabular-nums}}
+.auto{{font-size:16px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--okf)}}.auto small{{font-size:12px;font-weight:500;color:var(--mut)}}
 dl{{margin:0;display:grid;gap:3px}}dl div{{display:flex;justify-content:space-between;gap:8px}}dt{{color:var(--mut)}}dd{{margin:0;font-weight:600;font-variant-numeric:tabular-nums;text-align:right}}dd em{{font-style:normal;font-weight:500;color:var(--badf)}}
 .leyenda{{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--mut)}}.leyenda span{{display:inline-flex;align-items:center;gap:6px}}.leyenda i{{width:10px;height:10px;border-radius:2px;display:inline-block}}
 .comun{{background:var(--accbg);border-radius:10px;padding:14px 16px}}.comun h2{{font-size:15px;margin-bottom:6px}}.comun ul,.tit{{margin:0;padding-left:18px;display:grid;gap:5px}}
@@ -219,6 +307,7 @@ dl{{margin:0;display:grid;gap:3px}}dl div{{display:flex;justify-content:space-be
 .wrap{{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:10px}}
 table{{border-collapse:collapse;width:100%;min-width:860px}}th,td{{padding:7px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}}tbody tr:last-child td{{border-bottom:0}}
 th{{font-size:11.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut);white-space:nowrap}}
+th[title]{{cursor:help;text-decoration:underline dotted;text-underline-offset:3px}}
 td.k{{font-family:var(--mono);font-size:12.5px;white-space:nowrap}}td.n{{text-align:right;font-variant-numeric:tabular-nums}}td.cero{{color:var(--mut);opacity:.55;text-align:right}}
 td.nok{{color:var(--okf);font-weight:700}}td.nbad{{color:var(--badf);font-weight:700}}td.nwarn{{color:var(--warnf)}}td.nmut{{color:var(--mut)}}td.na,td.mut{{color:var(--mut)}}
 a{{color:var(--acc);text-decoration:none}}a:hover,a:focus-visible{{text-decoration:underline}}
@@ -229,7 +318,7 @@ tr.total td{{font-weight:700;border-top:2px solid var(--line)}}
 @media (prefers-reduced-motion:no-preference){{.card,.tab{{transition:border-color .15s,color .15s}}}}
 </style>
 <main>
-<header><h1>Seguimiento de la 26.11.100</h1>
+<header><h1>Seguimiento de la {VERSION}</h1>
 <p class="sub">Android, iOS, PC + BFF, tvOS y Chromecast por separado · corte del {corte} · las US cuentan como diseñadas con la subtarea en Closed o Resolved</p></header>
 <div class="cards">{"".join(tarjetas)}</div>
 <div class="leyenda"><span><i class="sP"></i>Passed</span><span><i class="sF"></i>Failed</span><span><i class="sI"></i>Impeded</span><span><i class="sPe"></i>Pending</span></div>
@@ -239,7 +328,7 @@ tr.total td{{font-weight:700;border-top:2px solid var(--line)}}
 </main>
 <script>
 (function(){{
-  var ids={(["diario"] if DIARIO else []) + [p[0] for p in PLATS]};
+  var ids={(["diario"] if DIARIO else []) + [p[0] for p in PLATS] + (["gospecs"] if GOSPECS else [])};
   function show(id){{
     if(ids.indexOf(id)<0) id=ids[0];
     ids.forEach(function(x){{

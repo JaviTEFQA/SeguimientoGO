@@ -35,7 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from jira_tc_report import JIRA_BASE_URL, SSL_VERIFY, get_headers  # noqa: E402
-from refrescar_datos import nombre, subtareas_qa, test_cases, trozos  # noqa: E402
+from refrescar_datos import nombre, subtareas_qa, tc_cerrado, test_cases, trozos  # noqa: E402
 
 VERSION = "26.10.100"
 LABELS = ("CC_26.10.100_Web", "CC_26.10.100_BFF")
@@ -120,12 +120,14 @@ def main():
              for k, v in subs.items() if v["eje"]}
     us_de_tc = defaultdict(list)
     for u in us:
-        for tc in test_cases(u["fields"]):
+        for tc in test_cases(u["fields"], sin_cerrados=True):
             us_de_tc[tc].append(u["key"])
 
     # ── Ejecuciones de la campaña con changelog ───────────────────────────────
-    ejes = buscar(f"labels in ({', '.join(labels)})",
-                  ["status", "assignee", "parent", "labels", "created", "updated", "issuelinks"], "changelog")
+    # Las de TCs cerrados no cuentan (pedido del usuario el 05/11/2026)
+    ejes = [e for e in buscar(f"labels in ({', '.join(labels)})",
+                              ["status", "assignee", "parent", "labels", "created", "updated", "issuelinks"], "changelog")
+            if not tc_cerrado(e["fields"]["parent"])]
 
     def persona(e):
         a = nombre(e["fields"].get("assignee"))
@@ -204,7 +206,7 @@ def main():
             th += h; ta += a
         n = sum(h.values())
         delta = ", ".join(f"{h[s] - a[s]:+d} {s[:2] if s == 'Pending' else s[0]}" for s in ESTADOS if h[s] != a[s]) or "="
-        filas.append([w, *[h[s] for s in ESTADOS], n, *[f"{100 * h[s] / n:.1f}" for s in ESTADOS], delta])
+        filas.append([w, *[h[s] for s in ESTADOS], n, *[f"{100 * h[s] / n:.1f}" if n else "—" for s in ESTADOS], delta])
     tabla(["Persona", *ESTADOS, "Total", "% P", "% F", "% I", "% Pe", f"Δ desde cierre {ant0:%a}"], filas)
 
     # 2b. Desglose por label (solo si hay varios)
@@ -252,7 +254,7 @@ def main():
     print("## 4. User Stories no cerradas (PC Client + GoBFF)\n")
     abiertas = [u for u in us if u["fields"]["status"]["name"] != "Closed"
                 and any(c["name"] in ("PC Client", "GoBFF") for c in u["fields"]["components"])]
-    tcs = sorted({t for u in abiertas for t in test_cases(u["fields"])})
+    tcs = sorted({t for u in abiertas for t in test_cases(u["fields"], sin_cerrados=True)})
     ult = {}
     for e in ejes:
         tc = e["fields"]["parent"]["key"]
@@ -278,7 +280,7 @@ def main():
     filas = []
     for u in sorted(abiertas, key=lambda u: (orden.get(u["fields"]["status"]["name"], 9), dueño.get(u["key"], ""), u["key"])):
         f = u["fields"]
-        c = Counter(ult.get(t, ("Sin ejecución",))[0] for t in test_cases(f))
+        c = Counter(ult.get(t, ("Sin ejecución",))[0] for t in test_cases(f, sin_cerrados=True))
         n = sum(c.values())
         avance = f'{c["Passed"]}/{n}' + "".join(f' {c[s]}{s[0]}' for s in ("Failed", "Impeded") if c[s]) \
             + (f' {c["Pending"] + c["Sin ejecución"]}Pe' if c["Pending"] + c["Sin ejecución"] else "")

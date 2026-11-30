@@ -8,17 +8,23 @@ una ejecución con el label de campaña de la plataforma de la US. Los labels sa
 jira_tc_labels_by_version.json (componente -> clave de reporte -> label). Un TC enlazado a US
 de varias plataformas recibe una ejecución por plataforma. Los TCs cerrados se saltan.
 
-Tampoco se crea la ejecución de Android, iOS o tvOS a los TCs automatizados en esa plataforma
+Tampoco se crea la ejecución de Android, iOS, tvOS o PC (Web) a los TCs automatizados en esa plataforma
 (pedido del usuario el 19/10/2026): label AUTO_ACCEPTANCE_<Android|iOS|tvOS> o la plataforma
-marcada en AutoUSTest Done, y Test Scope distinto de End2End (los E2E se ejecutan a mano).
+marcada en AutoUSTest Done, y Test Scope sin End2End ni Integration (esos se ejecutan a mano;
+Integration desde el 26/11/2026, pedido del usuario: nunca se borran).
+Las que ya existan en Pending y sin asignar para esos TCs salen en la línea «Sobran» para borrarlas.
 
 La ejecución nueva va en Pending, sin asignar, con summary "Execution of <TC>". Jira no deja
 poner el componente por la API.
 
+Con --automation-cerrada (pedido del usuario el 04/11/2026 para la 27.03.100) solo entran las US
+cuya subtarea [DEV] Automation Test (antes [DEV] Acceptance tests) también está en Resolved o Closed:
+así se sabe ya qué TCs quedan automatizados y no se crean ejecuciones manuales de más.
+
 Sin --crear solo muestra lo que haría.
 
 Uso:
-    python scripts/informes_mcp/crear_ejecuciones_faltantes.py [--version 26.11.100] [--crear]
+    python scripts/informes_mcp/crear_ejecuciones_faltantes.py [--version 26.11.100] [--automation-cerrada] [--crear]
 """
 import argparse
 import json
@@ -34,30 +40,57 @@ sys.path.insert(0, str(RAIZ))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from jira_tc_report import JIRA_BASE_URL, SSL_VERIFY, get_headers  # noqa: E402
-from refrescar_datos import test_cases  # noqa: E402
+from refrescar_datos import TC_CERRADO, tc_cerrado, test_cases  # noqa: E402
 from seguimiento_diario import buscar  # noqa: E402
+from us_acceptance_tests import DEV_ACCEPTANCE, buscar_subtarea  # noqa: E402
 
 COMPONENTE_REPORTE = {"Mobile Android": "android", "Mobile iOS": "ios", "tvOS": "tvos",
                       "PC Client": "pc", "GoBFF": "gobff"}
 QA_TEST_DESIGN = "[QA] US Test Design"
 DISENO_CERRADO = {"resolved", "closed"}
-TC_CERRADO = {"closed", "deprecated", "obsolete", "discarded", "cancelled"}
 AUTOUSTEST_DONE = "customfield_33700"   # AutoUSTest Done (multicheckbox)
 TEST_SCOPE = "customfield_10163"
-# Componente -> (label de automatizado, opción de AutoUSTest Done): sin ejecución manual si no es End2End
+ESCOPE_MANUAL = {"End2End", "Integration"}  # se ejecutan a mano aunque estén automatizados
+# Componente -> (label de automatizado, opción de AutoUSTest Done): sin ejecución manual si no es End2End ni Integration.
+# PC desde el 22/10/2026 (pedido del usuario): solo se marca con AutoUSTest Done, no hay label.
 AUTOMATIZADO = {"Mobile Android": ("AUTO_ACCEPTANCE_Android", "Mobile Android"),
                 "Mobile iOS": ("AUTO_ACCEPTANCE_iOS", "Mobile iOS"),
-                "tvOS": ("AUTO_ACCEPTANCE_tvOS", "tvOS")}
+                "tvOS": ("AUTO_ACCEPTANCE_tvOS", "tvOS"),
+                "PC Client": ("AUTO_ACCEPTANCE_Web", "PC Client")}
 
 
 def automatizado(f, componente):
-    """True si el TC está automatizado para ese componente y no es End2End."""
+    """True si el TC está automatizado para ese componente y no es End2End ni Integration."""
     if componente not in AUTOMATIZADO:
         return False
     label, opcion = AUTOMATIZADO[componente]
     scope = [x.get("value") for x in f.get(TEST_SCOPE) or []]
     auto = label in (f.get("labels") or []) or opcion in [x.get("value") for x in f.get(AUTOUSTEST_DONE) or []]
-    return auto and "End2End" not in scope
+    return auto and not ESCOPE_MANUAL.intersection(scope)
+
+
+def de_automatizados(label_de):
+    """Ejecuciones de la campaña (cualquier estado) cuyo TC está automatizado en esa plataforma y no es E2E ni Integration.
+
+    Devuelve (ejecución, TC, label, estado, assignee). Las Pending sin asignar son las que sobran
+    (de antes de la regla o de TCs marcados después de crearles la ejecución); las ya ejecutadas
+    se dejan. Solo se listan; borrar lo decide el usuario.
+    """
+    componente_de = {l: c for c, l in label_de.items() if c in AUTOMATIZADO}
+    if not componente_de:
+        return []
+    ejs = [e for e in buscar(f'issuetype = "Test Case Execution" AND labels in ({",".join(sorted(componente_de))})',
+                             ["parent", "labels", "status", "assignee"])
+           if not tc_cerrado(e["fields"]["parent"])]  # las de TCs cerrados no cuentan
+    tcs = sorted({e["fields"]["parent"]["key"] for e in ejs})
+    info = {}
+    for i in range(0, len(tcs), 100):
+        for t in buscar(f"key in ({','.join(tcs[i:i + 100])})", ["labels", AUTOUSTEST_DONE, TEST_SCOPE]):
+            info[t["key"]] = t["fields"]
+    return sorted((e["key"], e["fields"]["parent"]["key"], l, e["fields"]["status"]["name"],
+                   (e["fields"].get("assignee") or {}).get("displayName"))
+                  for e in ejs for l in e["fields"]["labels"]
+                  if l in componente_de and automatizado(info[e["fields"]["parent"]["key"]], componente_de[l]))
 
 
 def diseno(u):
@@ -65,6 +98,12 @@ def diseno(u):
     subs = [s for s in u["fields"].get("subtasks", []) if QA_TEST_DESIGN in s["fields"]["summary"]]
     subs.sort(key=lambda s: s["fields"]["summary"].strip() != QA_TEST_DESIGN)
     return subs[0]["fields"]["status"]["name"] if subs else "sin subtarea"
+
+
+def automation(u):
+    """Estado de la subtarea [DEV] Automation Test (o su nombre antiguo)."""
+    s = buscar_subtarea(u, DEV_ACCEPTANCE)
+    return s["fields"]["status"]["name"] if s else "sin subtarea"
 
 
 def crear_ejecucion(tc, summary, label, intentos=4):
@@ -87,6 +126,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--version", default="26.11.100")
     ap.add_argument("--crear", action="store_true", help="crear de verdad (sin esto solo simula)")
+    ap.add_argument("--automation-cerrada", action="store_true",
+                    help="exigir además [DEV] Automation Test en Resolved o Closed")
     args = ap.parse_args()
 
     labels_version = json.load(open(RAIZ / "jira_tc_labels_by_version.json", encoding="utf-8")).get(args.version, {})
@@ -98,6 +139,11 @@ def main():
     abiertas = [(u["key"], diseno(u), len(test_cases(u["fields"]))) for u in us
                 if diseno(u).lower() not in DISENO_CERRADO and test_cases(u["fields"])]
     us = [u for u in us if diseno(u).lower() in DISENO_CERRADO]
+    sin_automation = []
+    if args.automation_cerrada:
+        sin_automation = [(u["key"], automation(u), len(test_cases(u["fields"]))) for u in us
+                          if automation(u).lower() not in DISENO_CERRADO and test_cases(u["fields"])]
+        us = [u for u in us if automation(u).lower() in DISENO_CERRADO]
 
     necesarias, sin_label = defaultdict(set), Counter()  # (tc, label) -> {US}
     for u in us:
@@ -126,7 +172,8 @@ def main():
     crear = [p for p in faltan if p not in set(cerrados) | set(autos)]
 
     print(f"# Ejecuciones que faltan en la {args.version}\n")
-    print(f"- US no cerradas con el diseño en Resolved/Closed: {len(us)} · TCs: {len(tcs)}"
+    print(f"- US no cerradas con el diseño en Resolved/Closed"
+          f"{' y el [DEV] Automation Test también' if args.automation_cerrada else ''}: {len(us)} · TCs: {len(tcs)}"
           f" · pares TC+label: {len(necesarias)} · ya tienen ejecución: {len(necesarias) - len(faltan)}")
     print(f"- A crear: **{len(crear)}** " + (str(dict(Counter(l for _, l in crear))) if crear else ""))
     if cerrados:
@@ -138,6 +185,21 @@ def main():
     if abiertas:
         print(f"- Esperan a que se cierre su diseño ({len(abiertas)} US con TCs): "
               + ", ".join(f"{k} ({d}, {n} TCs)" for k, d, n in abiertas))
+    if sin_automation:
+        print(f"- Esperan a que se cierre su [DEV] Automation Test ({len(sin_automation)} US con TCs): "
+              + ", ".join(f"{k} ({d}, {n} TCs)" for k, d, n in sin_automation))
+    autos_ej = de_automatizados(label_de)
+    sobran = [a for a in autos_ej if a[3] == "Pending" and not a[4]]
+    hechas = [a for a in autos_ej if a not in sobran]
+    if sobran:
+        print(f"- **Sobran {len(sobran)}** (Pending sin asignar de TC automatizado no E2E ni Integration; no se borran solas): "
+              + ", ".join(f"{e} (TC {tc}, {l})" for e, tc, l, _, _ in sobran))
+    if hechas:
+        print(f"- Ejecuciones ya hechas o asignadas de TC automatizado no E2E ni Integration (se dejan): {len(hechas)} · "
+              + ", ".join(f"{l} {dict(Counter(s for _, _, l2, s, _ in hechas if l2 == l))}"
+                          for l in sorted({a[2] for a in hechas}))
+              + " · no Passed: " + (", ".join(f"{e} (TC {tc}, {l}, {s}, {a or 'sin asignar'})"
+                                              for e, tc, l, s, a in hechas if s != "Passed") or "ninguna"))
 
     if not crear:
         return

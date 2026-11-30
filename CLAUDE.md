@@ -8,11 +8,16 @@ El código, los comentarios, la salida por consola y la documentación están en
 
 ## Qué hay
 
-El repo solo contiene lo que usan las tres skills de `.claude/skills/` (limpieza del 19/10/2026; lo retirado está en `C:\Users\JMARTIN\Documents\SeguimientoGO_retirado_20261019` y en `SeguimientoGO_backup_20261019.zip`):
+El repo solo contiene lo que usan las skills de `.claude/skills/` (limpieza del 19/10/2026; lo retirado está en `C:\Users\JMARTIN\Documents\SeguimientoGO_retirado_20261019` y en `SeguimientoGO_backup_20261019.zip`):
 
-- `seguimiento-2611` → `scripts/informes_mcp/crear_ejecuciones_faltantes.py`, `seguimiento_versiones.py`, `seguimiento_diario.py`, `seguimiento_versiones_html.py`.
-- `us-acceptance-tests` → `scripts/informes_mcp/us_acceptance_tests.py`.
-- `regresion-2610` → `scripts/informes_mcp/regresion_pc/` (se lanza desde esa carpeta).
+- `seguimiento-2703` → `scripts/informes_mcp/crear_ejecuciones_faltantes.py`, `seguimiento_versiones.py`, `seguimiento_diario.py`, `seguimiento_versiones_html.py` (ámbitos `*2703`) y `seguimiento_gospecs.py`.
+- `us-acceptance-tests` → `scripts/informes_mcp/us_acceptance_tests.py` (27.03.100 por defecto desde el 26/11/2026).
+- `regresion-movil-2611` → `scripts/informes_mcp/regresion_movil.py` (RFA_26.11.100_Android/iOS/tvOS, desde el 19/11/2026 también PC con RFA_26.11.100_Web + _Web_Aut en Passed, y bugs con fix 26.11.100; creado el 10/11/2026).
+- `revisar-autoustest` → `scripts/informes_mcp/revisar_autoustest.py` (`volcar` y `cruzar`): check AutoUSTest Done frente al comentario de la `[DEV] Automation Test` de cada US en Resolved/Closed; la lectura de los comentarios la hacen agentes con `prompt_lectura.md` del skill (creado el 27/11/2026).
+
+El skill `regresion-2610` se retiró el 04/11/2026 (copia en `C:\Users\JMARTIN\Documents\SeguimientoGO_retirado_20261104`); sus scripts siguen en `scripts/informes_mcp/regresion_pc/`.
+
+El skill `seguimiento-2611` se retiró el 26/11/2026 (copia en `C:\Users\JMARTIN\Documents\SeguimientoGO_retirado_20261126`); sus scripts siguen porque los usa `seguimiento-2703`.
 
 Cada `SKILL.md` describe los pasos; síguelos en vez de improvisar.
 
@@ -44,7 +49,7 @@ No hay tests ni linter. Los scripts consultan Jira real (y algunos escriben: `cr
 
 ### Ejecuciones automatizadas
 
-`crear_ejecuciones_faltantes.py` no crea ejecución de Android/iOS/tvOS a los TCs automatizados en esa plataforma (label `AUTO_ACCEPTANCE_<plataforma>` o la plataforma en AutoUSTest Done) salvo que sean End2End.
+`crear_ejecuciones_faltantes.py` no crea ejecución de Android/iOS/tvOS a los TCs automatizados en esa plataforma (label `AUTO_ACCEPTANCE_<plataforma>` o la plataforma en AutoUSTest Done) salvo que sean End2End o Integration (Test Scope); las de Integration nunca se borran.
 
 ## Campos personalizados de Jira (instancia `jira.tid.es`)
 

@@ -8,6 +8,9 @@ Para cada ámbito (versión + componentes + labels de campaña) vuelca por conso
      y bugs asociados sin cerrar (sub-bugs hijos + enlazados con "detects").
   B. Bugs y Sub-Bugs que están ahora en Resolved (pendientes de verificar).
   C. User Stories con la subtarea [QA] US Test Design ni Closed ni Resolved (o sin subtarea).
+  E. Avance de todas las User Stories, cerradas incluidas: % Passed sobre los TCs con ejecución
+     (última ejecución por TC) y % Passed + auto sobre todos los TCs, contando como Passed los que no
+     tienen ejecución y están automatizados en la plataforma; el total cuenta cada TC una vez.
   D. Cifras de resumen de la campaña para redactar los titulares.
 
 Uso:
@@ -22,8 +25,10 @@ from urllib.parse import quote
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from refrescar_datos import nombre, subtareas_qa, test_cases, trozos  # noqa: E402
+from refrescar_datos import nombre, subtareas_qa, tc_cerrado, test_cases, trozos  # noqa: E402
 from seguimiento_diario import TIPOS_BUG, buscar, corto, tabla  # noqa: E402
+from crear_ejecuciones_faltantes import AUTOUSTEST_DONE, TEST_SCOPE, automatizado  # noqa: E402
+from us_acceptance_tests import DEV_ACCEPTANCE, buscar_subtarea  # noqa: E402
 
 AMBITOS = {
     "pcbff10": {"titulo": "26.10.100 · PC Client + GoBFF", "version": "26.10.100",
@@ -40,6 +45,14 @@ AMBITOS = {
     "chromecast": {"titulo": "26.11.100 · Chromecast", "version": "26.11.100",
                    "comps": ("Chromecast",), "labels": ("CC_26.11.100_Chromecast",), "diseno": True},
 }
+# 27.03.100: mismos ámbitos que la 26.11 (a 04/11/2026 aún sin ejecuciones con label de campaña)
+for _k, _tit, _comps, _labels in (("android", "Android", ("Mobile Android",), ("Android",)),
+                                  ("ios", "iOS", ("Mobile iOS",), ("iOS",)),
+                                  ("pcbff", "PC Client + GoBFF", ("PC Client", "GoBFF"), ("Web", "BFF")),
+                                  ("tvos", "tvOS", ("tvOS",), ("tvOS",)),
+                                  ("chromecast", "Chromecast", ("Chromecast",), ("Chromecast",))):
+    AMBITOS[f"{_k}2703"] = {"titulo": f"27.03.100 · {_tit}", "version": "27.03.100", "comps": _comps,
+                            "labels": tuple(f"CC_27.03.100_{l}" for l in _labels), "diseno": True}
 ESTADOS = ["Passed", "Failed", "Impeded", "Pending"]
 TIPOS = ("Bug", "Sub-Bug", "Bug SubTask")
 ABREV = {"PC Client": "Web", "GoBFF": "BFF", "Mobile iOS": "iOS", "Mobile Android": "Android", "tvOS": "tvOS", "Chromecast": "Chromecast"}
@@ -80,7 +93,7 @@ def ambito(a):
     comps = a["comps"]
     us = buscar(f'(project = "GO" OR project = "GOMOBILE") AND issuetype = "User Story"'
                 f' AND fixVersion = "{a["version"]}" AND component in ({lista(comps)}) ORDER BY key',
-                ["summary", "status", "components", "issuelinks", "assignee"])
+                ["summary", "status", "components", "issuelinks", "assignee", "subtasks"])
     keys = [u["key"] for u in us]
     subs = subtareas_qa(keys) if keys else {}
 
@@ -92,8 +105,10 @@ def ambito(a):
         return "+".join(ABREV[c["name"]] for c in f["components"] if c["name"] in comps)
 
     # Ejecuciones de la campaña: la última por TC manda
-    ejes = buscar(f"labels in ({lista(a['labels'])})",
-                  ["status", "parent", "labels", "updated", "assignee", "issuelinks"])
+    # Las de TCs cerrados no cuentan en ningún lado (pedido del usuario el 05/11/2026)
+    ejes = [e for e in buscar(f"labels in ({lista(a['labels'])})",
+                              ["status", "parent", "labels", "updated", "assignee", "issuelinks"])
+            if not tc_cerrado(e["fields"]["parent"])]
     por_label = Counter(l for e in ejes for l in e["fields"]["labels"] if l in a["labels"])
     ult = {}
     for e in ejes:
@@ -122,17 +137,28 @@ def ambito(a):
     print(f"## A. User Stories no cerradas ({len(abiertas)} de {len(us)})\n")
     orden = {"Resolved": 0, "Reopened": 1, "Impeded": 2, "In Progress": 3, "Code Review": 4}
     filas, tc_tot = [], Counter()
-    for u in sorted(abiertas, key=lambda u: (orden.get(u["fields"]["status"]["name"], 9), u["key"])):
+    # Dentro de cada estado de la US, por el de su [DEV] Automation Test: de lo hecho a lo parado
+    # (pedido del usuario el 26/11/2026: Resolved primero y dentro Closed … In Progress … Open)
+    orden_at = {"closed": 0, "resolved": 1, "code review": 2, "in progress": 3, "open": 4, "impeded": 5}
+
+    def clave_at(u):
+        s = buscar_subtarea(u, DEV_ACCEPTANCE)
+        return orden_at.get(s["fields"]["status"]["name"].lower(), 6) if s else 7
+
+    for u in sorted(abiertas, key=lambda u: (orden.get(u["fields"]["status"]["name"], 9), clave_at(u), u["key"])):
         f = u["fields"]
-        tcs = test_cases(f)
+        tcs = test_cases(f, sin_cerrados=True)
         c = Counter(ult.get(t, ("Sin ejecución",))[0] for t in tcs)
         tc_tot += c
         # Cada cifra enlaza a su búsqueda en Jira: TCs, última ejecución por estado o TCs sin ejecución
         ej = {s: [ult[t][2] for t in tcs if t in ult and ult[t][0] == s] for s in ESTADOS}
+        # Estado de la subtarea [DEV] Automation Test (pedido del usuario el 26/11/2026): "CLAVE Estado"
+        at = buscar_subtarea(u, DEV_ACCEPTANCE)
+        at = f'{at["key"]} {at["fields"]["status"]["name"]}' if at else "*sin subtarea*"
         filas.append([u["key"], f["status"]["name"], plat(f), corto(f["summary"], 60),
-                      dueno(u["key"]) or "*sin asignar*", enlace_jql(tcs), *(enlace_jql(ej[s]) for s in ESTADOS),
+                      dueno(u["key"]) or "*sin asignar*", at, enlace_jql(tcs), *(enlace_jql(ej[s]) for s in ESTADOS),
                       enlace_jql([t for t in tcs if t not in ult]), ", ".join(hijos[u["key"]]) or "—"])
-    tabla(["US", "Estado", "Plat.", "Asunto", "QA ejecución", "TCs", "P", "F", "I", "Pe", "Sin eje.",
+    tabla(["US", "Estado", "Plat.", "Asunto", "QA ejecución", "Automation Test", "TCs", "P", "F", "I", "Pe", "Sin eje.",
            "Bugs sin cerrar"], filas)
 
     # B. Bugs en Resolved
@@ -179,14 +205,58 @@ def ambito(a):
             filas.append([u["key"], f["status"]["name"], plat(f), corto(f["summary"], 60),
                           s["key"] if s else "*sin subtarea*", s["fields"]["status"]["name"] if s else "—",
                           (nombre(s["fields"].get("assignee")).title() or "**sin asignar**") if s else "—",
-                          len(test_cases(f)), spec, st_tpm])
+                          len(test_cases(f, sin_cerrados=True)), spec, st_tpm])
         tabla(["US", "Estado US", "Plat.", "Asunto", "Subtarea diseño", "Estado", "Asignada a", "TCs ya enlazados",
                "GOSPECS", "[TPM] Spec"], filas)
+
+    # E. Avance de todas las US, cerradas incluidas (pedido del usuario el 22/10/2026), con dos porcentajes:
+    #   % P        = TCs cuya última ejecución es Passed / TCs con alguna ejecución de la campaña.
+    #   % P + auto = (Passed + TCs sin ejecución automatizados) / todos los TCs. Solo cuenta como Passed el TC
+    #                sin ejecución que está automatizado en la plataforma de la US y no es End2End ni Integration (la misma regla
+    #                que crear_ejecuciones_faltantes.py); el resto sale aparte como «Sin ejec. (manual)»
+    #                (pedido del usuario el 28/10/2026).
+    print(f"## E. Avance de todas las User Stories ({len(us)}, % P solo TCs con ejecución; % P + auto con todos)\n")
+    orden_e = {**orden, "Closed": 8}
+    info_tc = {}
+    for bloque in trozos(sorted({t for u in us for t in test_cases(u["fields"], sin_cerrados=True) if t not in ult})):
+        for t in buscar(f'key in ({",".join(bloque)})', ["labels", AUTOUSTEST_DONE, TEST_SCOPE]):
+            info_tc[t["key"]] = t["fields"]
+    filas, todos, todos_tc, autos = [], set(), set(), set()
+    pct = lambda a, b: f"{100 * a / b:.1f}%" if b else "—"
+    for u in sorted(us, key=lambda u: (orden_e.get(u["fields"]["status"]["name"], 7), u["key"])):
+        f = u["fields"]
+        tcs = test_cases(f, sin_cerrados=True)
+        con = [t for t in tcs if t in ult]
+        sin = [t for t in tcs if t not in ult]
+        plats = [c["name"] for c in f["components"] if c["name"] in comps]
+        auto = [t for t in sin if t in info_tc and any(automatizado(info_tc[t], c) for c in plats)]
+        manual = [t for t in sin if t not in auto]
+        todos.update(con)
+        todos_tc.update(tcs)
+        autos.update(auto)
+        ej = {s: [ult[t][2] for t in con if ult[t][0] == s] for s in ESTADOS}
+        filas.append([u["key"], f["status"]["name"], plat(f), corto(f["summary"], 60), enlace_jql(con),
+                      *(enlace_jql(ej[s]) for s in ESTADOS), pct(len(ej["Passed"]), len(con)),
+                      enlace_jql(auto), enlace_jql(manual), pct(len(ej["Passed"]) + len(auto), len(tcs))])
+    tc_ej = Counter(ult[t][0] for t in todos)
+    n_tc, n_sin = len(todos), len(todos_tc - todos)
+    n_auto = len(autos - todos)
+    filas.append(["**Total**", "—", "—", "TCs distintos (un TC de varias US cuenta una vez)", n_tc,
+                  *(tc_ej[s] for s in ESTADOS), pct(tc_ej["Passed"], n_tc),
+                  n_auto, n_sin - n_auto, pct(tc_ej["Passed"] + n_auto, len(todos_tc))])
+    tabla(["US", "Estado", "Plat.", "Asunto", "TCs con ejec.", "P", "F", "I", "Pe", "% P",
+           "Sin ejec. (auto)", "Sin ejec. (manual)", "% P + auto"], filas)
 
     # D. Resumen
     n = sum(tot.values())
     print("## D. Cifras para el resumen\n")
     print(f"- US: {len(us)} total · {Counter(u['fields']['status']['name'] for u in us).most_common()}")
+    print(f"- TCs con ejecución (todas las US, última ejecución; {n_tc}): " + ", ".join(
+        f"{s} {tc_ej[s]} ({100 * tc_ej[s] / n_tc:.1f}%)" if n_tc else f"{s} 0" for s in ESTADOS))
+    print(f"- Todos los TCs, sin ejecución y automatizado = Passed ({len(todos_tc)}): Passed {tc_ej['Passed'] + n_auto}"
+          f" ({pct(tc_ej['Passed'] + n_auto, len(todos_tc))}; {n_auto} automatizados sin ejecución),"
+          f" Sin ejecución ni automatizar {n_sin - n_auto}, Failed {tc_ej['Failed']},"
+          f" Impeded {tc_ej['Impeded']}, Pending {tc_ej['Pending']}")
     print(f"- Ejecuciones ({n}) por label: {dict(por_label)}")
     print("- Ejecuciones por estado: " + ", ".join(
         f"{s} {tot[s]} ({100 * tot[s] / n:.1f}%)" if n else f"{s} 0" for s in ESTADOS))

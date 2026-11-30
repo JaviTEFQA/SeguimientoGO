@@ -1,4 +1,11 @@
 {
+  "27.03.100": {
+    "android": "CC_27.03.100_Android",
+    "ios": "CC_27.03.100_iOS",
+    "tvos": "CC_27.03.100_tvOS",
+    "pc": "CC_27.03.100_Web",
+    "gobff": "CC_27.03.100_BFF"
+  },
   "26.11.100": {
     "android": "CC_26.11.100_Android",
     "ios": "CC_26.11.100_iOS",

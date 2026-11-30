@@ -14,10 +14,11 @@ tcs = {u["key"]: test_cases(u["fields"]) for u in us}
 todos = sorted({t for v in tcs.values() for t in v})
 info = {}
 for b in trozos(todos):
-    for t in buscar(f'key in ({",".join(b)})', ["summary", "status", "priority", "customfield_10163"]):
+    for t in buscar(f'key in ({",".join(b)})', ["summary", "status", "priority", "customfield_10163", "customfield_30800"]):
         f = t["fields"]
         info[t["key"]] = {"s": f["summary"], "st": f["status"]["name"], "pri": (f.get("priority") or {}).get("name"),
-                          "scope": [o["value"] for o in (f.get("customfield_10163") or [])]}
+                          "scope": [o["value"] for o in (f.get("customfield_10163") or [])],
+                          "auto": "PC Client" in [o["value"] for o in (f.get("customfield_30800") or [])]}
 ult = {}
 for b in trozos(todos):
     for e in buscar(f'parent in ({",".join(b)}) AND labels = "CC_26.10.100_Web"', ["status", "parent", "updated", "issuelinks"]):

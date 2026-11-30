@@ -75,14 +75,24 @@ def enlaces(f, etiqueta, direccion="out"):
             if campo in l and l["type"][lado] == etiqueta]
 
 
-def test_cases(f):
+TC_CERRADO = {"closed", "deprecated", "obsolete", "discarded", "cancelled"}
+
+
+def tc_cerrado(issue):
+    """True si el TC (enlace de una US o parent de una ejecucion) esta cerrado."""
+    return issue["fields"]["status"]["name"].lower() in TC_CERRADO
+
+
+def test_cases(f, sin_cerrados=False):
     """Test Cases de una US. El enlace Tests puede estar guardado en cualquiera
-    de los dos sentidos, asi que se miran ambos."""
+    de los dos sentidos, asi que se miran ambos. Con sin_cerrados se quitan los
+    TCs cerrados, que no cuentan en el seguimiento (pedido del usuario el 05/11/2026)."""
     tcs = []
     for l in f.get("issuelinks") or []:
         i = l.get("outwardIssue") or l.get("inwardIssue")
         if (i and l["type"]["name"] == "Tests"
-                and i["fields"]["issuetype"]["name"] == "Test Case" and i["key"] not in tcs):
+                and i["fields"]["issuetype"]["name"] == "Test Case" and i["key"] not in tcs
+                and not (sin_cerrados and tc_cerrado(i))):
             tcs.append(i["key"])
     return tcs
 

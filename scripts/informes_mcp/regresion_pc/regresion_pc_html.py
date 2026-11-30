@@ -14,6 +14,8 @@ from seleccion_regresion import E2E as SEL, IMP
 J = "https://jira.tid.es/browse/"
 E = html.escape
 PRI = {"Blocker": "bad", "Critical": "bad", "Major": "imp"}
+# Automation Done (customfield_30800) con PC Client
+AUTO = {True: '<span class="m auto">Automatizado PC</span>', False: '<span class="m man">Sin automatizar</span>'}
 
 
 def limpia(s):
@@ -28,6 +30,28 @@ def badge(st):
 def usbadge(st):
     c = {"Closed": "ok", "Resolved": "res", "Impeded": "imp", "Reopened": "bad"}.get(st, "na")
     return f'<span class="b {c}">{E(st)}</span>'
+
+
+def rosco(cnt, titulo):
+    """Rosco SVG de ejecuciones por estado con el % de Passed en el centro."""
+    orden = [("Passed", "var(--okf)"), ("Failed", "var(--badf)"), ("Impeded", "var(--impf)"), ("Pending", "var(--line)")]
+    tot = sum(cnt.get(k, 0) for k, _ in orden) or 1
+    rad, circ, ini, arcos = 52, 2 * 3.14159265 * 52, 0.0, []
+    for k, col in orden:
+        n = cnt.get(k, 0)
+        if not n:
+            continue
+        lon = circ * n / tot
+        hueco = 2 if n < tot else 0  # 2px de superficie entre segmentos
+        arcos.append(f'<circle r="{rad}" cx="70" cy="70" fill="none" stroke="{col}" stroke-width="16" '
+                     f'stroke-dasharray="{max(lon - hueco, 0.5):.2f} {circ:.2f}" stroke-dashoffset="{-ini:.2f}" '
+                     f'transform="rotate(-90 70 70)"><title>{k}: {n} de {tot} ({100 * n / tot:.0f}%)</title></circle>')
+        ini += lon
+    pct = 100 * cnt.get("Passed", 0) / tot
+    ley = "".join(f'<li><i style="background:{col}"></i>{k} <b>{cnt.get(k, 0)}</b></li>' for k, col in orden)
+    return (f'<figure class="rosco"><svg viewBox="0 0 140 140" role="img" aria-label="{titulo}: {pct:.0f}% en Passed">'
+            f'{"".join(arcos)}<text x="70" y="68" class="pct">{pct:.0f}%</text><text x="70" y="88" class="lbl">Passed</text></svg>'
+            f'<figcaption><b>{titulo}</b><span>{cnt.get("Passed", 0)} de {tot} en Passed</span><ul>{ley}</ul></figcaption></figure>')
 
 
 def link(k):
@@ -62,6 +86,8 @@ for u in d:
             mot = f'<span class="m e2e">End2End</span><span class="why">{E(SEL[x["k"]])}</span>'
         else:
             mot = f'<span class="m imp">Impedida importante</span><span class="why">{E(IMP[x["k"]])}</span>'
+        cnt["auto"] += bool(x.get("auto"))
+        mot += AUTO[bool(x.get("auto"))]
         hb = (HIST.get(x["k"]) or {}).get("bugs") or []
         bugs = "".join(
             f'<li><a href="{J}{b["k"]}" target="_blank" rel="noopener">{b["k"]}</a> '
@@ -70,7 +96,7 @@ for u in d:
         u_ = ej.get("u", "")
         fecha = f"{u_[8:10]}/{u_[5:7]}" if u_ else ""
         filas.append(
-            f'<tr data-st="{E(st)}" data-tipo="{"e2e" if e2e else "imp"}" data-bugs="{len(hb)}">'
+            f'<tr data-st="{E(st)}" data-tipo="{"e2e" if e2e else "imp"}" data-bugs="{len(hb)}" data-auto="{"si" if x.get("auto") else "no"}">'
             f'<td class="k">{link(x["k"])}</td><td class="t">{E(x.get("s", ""))}<div class="mot">{mot}</div></td>'
             f'<td>{badge(st)}<span class="f">{fecha}</span></td>'
             + rfa_td(x["k"]) +
@@ -119,7 +145,14 @@ a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
 .ok{background:var(--ok);color:var(--okf)}.bad{background:var(--bad);color:var(--badf)}.imp{background:var(--imp);color:var(--impf)}
 .pen,.na{background:var(--pen);color:var(--penf)}.res{background:var(--res);color:var(--resf)}
 .m{display:inline-block;font-size:11.5px;font-weight:600;border-radius:4px;padding:0 6px;margin:0 4px 2px 0;white-space:nowrap}
-.m.e2e{background:var(--accbg);color:var(--acc)}.m.imp{background:var(--imp);color:var(--impf)}.why{display:block;font-size:12.5px;color:var(--mut)}
+.m.e2e{background:var(--accbg);color:var(--acc)}.m.imp{background:var(--imp);color:var(--impf)}
+.rosco{margin:0;display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 16px}
+.rosco svg{width:140px;height:140px;flex:none}.rosco text{text-anchor:middle;fill:var(--fg);font-family:var(--sans)}
+.rosco .pct{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums}.rosco .lbl{font-size:11px;fill:var(--mut);text-transform:uppercase;letter-spacing:.05em}
+.rosco figcaption{display:grid;gap:4px}.rosco figcaption>span{color:var(--mut);font-size:13px}
+.rosco ul{margin:4px 0 0;padding:0;list-style:none;display:grid;gap:3px;font-size:13px}.rosco li{display:flex;align-items:center;gap:6px}
+.rosco li i{width:10px;height:10px;border-radius:2px;flex:none}.rosco li b{font-variant-numeric:tabular-nums;margin-left:auto;padding-left:12px}
+.m.auto{background:var(--ok);color:var(--okf)}.m.man{background:var(--pen);color:var(--penf)}.why{display:block;font-size:12.5px;color:var(--mut)}
 .f{font-size:12px;color:var(--mut);margin-left:6px;font-variant-numeric:tabular-nums}.bugs{font-size:12px;color:var(--mut);margin-top:3px}
 .prio{background:var(--accbg);border-radius:10px;padding:12px 16px}.prio h2,.sin h2{font-size:15px;margin:0 0 6px}
 .prio ul,.sin ul{margin:0;padding-left:18px;display:grid;gap:4px}
@@ -130,18 +163,18 @@ a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
 .tabs{display:flex;flex-wrap:wrap;gap:4px;border-bottom:1px solid var(--line)}
 .tab{font:inherit;font-weight:600;border:0;background:none;color:var(--mut);padding:8px 14px;border-radius:8px 8px 0 0;cursor:pointer}
 .tab:hover{color:var(--fg)}.tab[aria-selected="true"]{color:var(--acc);box-shadow:inset 0 -2px 0 var(--acc)}.tab:focus-visible{outline:2px solid var(--acc)}
-.panel{display:grid;gap:18px}#lista-smoke{display:grid;gap:22px}
+.panel{display:grid;gap:18px}.panel[hidden]{display:none}#lista-smoke{display:grid;gap:22px}
 td.rfa{white-space:nowrap}td.rfa .k{font-family:var(--mono);font-size:12.5px}.who{font-weight:600;margin-top:3px}
 .reparto{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 16px}.reparto h2{font-size:15px;margin:0 0 8px}
 .reparto ul{margin:0;padding:0;list-style:none;display:flex;flex-wrap:wrap;gap:6px 18px}.reparto b{font-variant-numeric:tabular-nums}
 """
 
 JS = """
-const btns=[...document.querySelectorAll(".ctrl button")],q=document.getElementById("q");let f="todas";
+const btns=[...document.querySelectorAll("#panel-reg .ctrl button")],q=document.getElementById("q");let f="todas";
 function aplica(){const t=q.value.trim().toLowerCase();let vis=0;
 document.querySelectorAll("#panel-reg .us").forEach(s=>{let n=0;const usTxt=s.querySelector("header").textContent.toLowerCase();
 s.querySelectorAll("tbody tr").forEach(r=>{const st=r.dataset.st,ti=r.dataset.tipo;
-let ok=f==="todas"||(f==="nopass"&&st!=="Passed")||(f==="bugs"&&r.dataset.bugs!=="0")||f===st||f===ti;
+let ok=f==="todas"||(f==="nopass"&&st!=="Passed")||(f==="bugs"&&r.dataset.bugs!=="0")||f===st||f===ti||f==="auto-"+r.dataset.auto;
 if(ok&&t)ok=r.textContent.toLowerCase().includes(t)||usTxt.includes(t);r.hidden=!ok;if(ok)n++;});
 s.hidden=!n;vis+=n;});document.getElementById("vacio").hidden=!!vis;}
 btns.forEach(b=>b.addEventListener("click",()=>{f=b.dataset.f;btns.forEach(x=>x.setAttribute("aria-pressed",String(x===b)));aplica();}));
@@ -152,15 +185,17 @@ function abre(p){tabs.forEach(t=>t.setAttribute("aria-selected",String(t.dataset
 document.getElementById("panel-reg").hidden=p!=="reg";document.getElementById("panel-smoke").hidden=p!=="smoke";}
 tabs.forEach(t=>t.addEventListener("click",()=>abre(t.dataset.p)));
 if(location.hash==="#smoke")abre("smoke");
-const qs=document.getElementById("qs");
-qs.addEventListener("input",()=>{const t=qs.value.trim().toLowerCase();let vis=0;
+const qs=document.getElementById("qs"),bs=[...document.querySelectorAll("#panel-smoke .ctrl button")];let fs="todas";
+function aplicaSmoke(){const t=qs.value.trim().toLowerCase();let vis=0;
 document.querySelectorAll("#panel-smoke .suite").forEach(s=>{const h=s.querySelector("header").textContent.toLowerCase();let n=0;
-s.querySelectorAll("tbody tr").forEach(r=>{const ok=!t||h.includes(t)||r.textContent.toLowerCase().includes(t);r.hidden=!ok;if(ok)n++;});
-s.hidden=!n;vis+=n;});document.getElementById("vacio-smoke").hidden=!!vis;});
+s.querySelectorAll("tbody tr").forEach(r=>{const ok=(fs==="todas"||fs==="auto-"+r.dataset.auto)&&(!t||h.includes(t)||r.textContent.toLowerCase().includes(t));r.hidden=!ok;if(ok)n++;});
+s.hidden=!n;vis+=n;});document.getElementById("vacio-smoke").hidden=!!vis;}
+qs.addEventListener("input",aplicaSmoke);
+bs.forEach(b=>b.addEventListener("click",()=>{fs=b.dataset.f;bs.forEach(x=>x.setAttribute("aria-pressed",String(x===b)));aplicaSmoke();}));
 """
 
 stats = [(len(d), "US de PC"), (total, "Pruebas"), (f'{cnt["E2E"]}<small> de {cnt["E2E_total"]}</small>', "End2End elegidas"),
-         (cnt["IMP"], "Impedidas importantes"),
+         (cnt["IMP"], "Impedidas importantes"), (cnt["auto"], "Automatizadas en PC"),
          (cnt["Passed"], "En Passed"), (cnt["Impeded"], "En Impeded"), (cnt["Failed"], "En Failed"),
          (cnt["Pending"] + cnt["Sin ejecución"], "En Pending")]
 con_rfa = [r for r in RFA.values() if r.get("rfa")]
@@ -186,8 +221,8 @@ for n, xs in suites.items():
     areas = Counter(x["s"].split(" - ")[0].strip() for x in xs).most_common()
     area = " / ".join(a for a, c in areas if c >= 3 or a == areas[0][0])
     filas = "".join(
-        f'<tr><td class="k">{link(x["rfa"])}</td><td class="k">{link(x["tc"])}</td>'
-        f'<td class="t">{E(x["s"])}' + (' <span class="m e2e">iA_smoke</span>' if x["ia"] else "") + "</td>"
+        f'<tr data-auto="{"si" if x.get("auto") else "no"}"><td class="k">{link(x["rfa"])}</td><td class="k">{link(x["tc"])}</td>'
+        f'<td class="t">{E(x["s"])}' + (' <span class="m e2e">iA_smoke</span>' if x["ia"] else "") + " " + AUTO[bool(x.get("auto"))] + "</td>"
         f'<td>{E(", ".join(x["comps"]) or "—")}</td><td>{badge(x["st"])}</td>'
         f'<td>{E(x["asignado"]) if x["asignado"] else "<span class=nob>Sin asignar</span>"}</td></tr>' for x in xs)
     smoke_bloques.append(
@@ -198,7 +233,7 @@ for n, xs in suites.items():
 sm_st = Counter(x["st"] for x in SMOKE)
 sm_asig = sum(1 for x in SMOKE if x["asignado"])
 smoke_stats = "".join(f'<div class="stat"><b>{n}</b><span>{t}</span></div>' for n, t in [
-    (len(SMOKE), "Ejecuciones smoke"), (len(suites), "Suites"), (sum(1 for x in SMOKE if x["ia"]), "iA_smoke"),
+    (len(SMOKE), "Ejecuciones smoke"), (len(suites), "Suites"), (sum(1 for x in SMOKE if x["ia"]), "iA_smoke"), (sum(1 for x in SMOKE if x.get("auto")), "Automatizadas en PC"),
     (sm_st.get("Pending", 0), "En Pending"), (sm_st.get("Passed", 0), "En Passed"), (len(SMOKE) - sm_asig, "Sin asignar")])
 
 page = f"""<title>Regresión PC 26.10.100</title>
@@ -215,9 +250,10 @@ page = f"""<title>Regresión PC 26.10.100</title>
 <div class="panel" id="panel-reg" role="tabpanel" aria-labelledby="tab-reg">
 <p class="sub">User Stories de PC Client (sin GoBFF) con una regresión reducida a la mitad. De cada US entran el camino principal y los End2End que en algún momento detectaron bugs Blocker, Critical o Major o no acabaron en Passed. A eso se suman las impedidas que afectan a reproducción, DRM, publicidad o a una US reabierta. El estado es la última ejecución con el label CC_26.10.100_Web; los bugs salen de todas las ejecuciones del TC.</p>
 <div class="stats">{stats_html}</div>
+{rosco(st_rfa, "Ejecuciones RFA de la regresión")}
 <section class="prio"><h2>Por dónde empezar</h2><ul>
 <li><b>Reproducción y DRM:</b> las cuatro de device binding de Nagra ({link("GO-36796")}) y las de cToken caducado ({link("MULTISTC-38383")}, {link("MULTISTC-67764")}). Playback Live ({link("GO-34943")}) no tiene ningún E2E.</li>
-<li><b>Lo que no acabó en Passed:</b> compra y cancelación de suscripción ({link("MULTISTC-61019")}, {link("MULTISTC-61028")}, con sus bugs ya cerrados), Sports Details ({link("GO-35818")}) y las redirecciones ({link("GO-36164")} en Pending, {link("GO-36176")} reabierta).</li>
+<li><b>Lo que no acabó en Passed:</b> compra y cancelación de suscripción ({link("MULTISTC-61019")}, {link("MULTISTC-61028")}, con sus bugs ya cerrados) y Sports Details ({link("GO-35818")}). Las redirecciones ({link("GO-36164")}, {link("GO-36176")}) han pasado a la 26.11.100 y salen de la regresión.</li>
 <li><b>Sesiones y perfiles:</b> liberación de sesión concurrente ({link("MULTISTC-64440")}), cambio entre perfil Kids y normal ({link("MULTISTC-64966")}) y suscripción pendiente de activación ({link("MULTISTC-54739")}).</li>
 </ul></section>
 {reparto}
@@ -229,6 +265,8 @@ page = f"""<title>Regresión PC 26.10.100</title>
 <button type="button" id="f-bugs" data-f="bugs" aria-pressed="false">Con bugs</button>
 <button type="button" id="f-e2e" data-f="e2e" aria-pressed="false">Solo End2End</button>
 <button type="button" id="f-imp" data-f="imp" aria-pressed="false">Solo impedidas importantes</button>
+<button type="button" id="f-auto" data-f="auto-si" aria-pressed="false">Automatizadas en PC</button>
+<button type="button" id="f-man" data-f="auto-no" aria-pressed="false">Sin automatizar</button>
 <input type="search" id="q" placeholder="Buscar US, TC o texto" aria-label="Buscar">
 </div>
 <div id="lista">{"".join(bloques)}</div>
@@ -239,7 +277,12 @@ page = f"""<title>Regresión PC 26.10.100</title>
 <div class="panel" id="panel-smoke" role="tabpanel" aria-labelledby="tab-smoke" hidden>
 <p class="sub">TCs SMOKE de PC (componente Excel_Smoke) con su ejecución RFA_26.10.100_Web, creadas el 15/10/2026. Ninguno tiene ejecución en la campaña CC_26.10.100_Web.</p>
 <div class="stats">{smoke_stats}</div>
-<div class="ctrl"><input type="search" id="qs" placeholder="Buscar suite, TC o texto" aria-label="Buscar en smoke"></div>
+{rosco(sm_st, "Ejecuciones RFA del smoke")}
+<div class="ctrl" role="group" aria-label="Filtros del smoke">
+<button type="button" data-f="todas" aria-pressed="true">Todas</button>
+<button type="button" data-f="auto-si" aria-pressed="false">Automatizadas en PC</button>
+<button type="button" data-f="auto-no" aria-pressed="false">Sin automatizar</button>
+<input type="search" id="qs" placeholder="Buscar suite, TC o texto" aria-label="Buscar en smoke"></div>
 <div id="lista-smoke">{"".join(smoke_bloques)}</div>
 <p class="vacio" id="vacio-smoke" hidden>Ningún smoke cumple la búsqueda.</p>
 </div>
