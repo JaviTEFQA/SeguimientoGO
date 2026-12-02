@@ -1,0 +1,21 @@
+{
+ "_nota": "Restricciones del equipo QA para proponer quién ejecuta. plataformas: las únicas que puede ejecutar (Android, iOS, tvOS, Web, BFF, Chromecast); sin la clave, todas. baja: desde ese día (AAAA-MM-DD) no se le asigna nada. no_ejecuta: true si no hace ejecuciones. alias: nombres cortos del CSV de responsables JEFE.",
+ "personas": {
+  "Laura Señoret Laguna": {"plataformas": ["Web"], "_desde": "dicho por el usuario el 30/11/2026"},
+  "Leonardo Larios Segura": {"plataformas": ["Web"], "_desde": "dicho por el usuario el 30/11/2026"},
+  "Maria Jose Lozano Baras": {"baja": "2026-12-02", "_desde": "dicho por el usuario el 30/11/2026"}
+ },
+ "alias": {
+  "Matilde": "Matilde Abascal Carmona",
+  "Carmen": "Carmen Mota Monforte",
+  "Laura": "Laura Señoret Laguna",
+  "Leo": "Leonardo Larios Segura",
+  "Raquel": "Raquel Aparicio Navarro",
+  "David Rubio": "David Rubio Rodriguez",
+  "Luis": "Luis Alberto Bayo Martin",
+  "David Abarca": "David Abarca",
+  "Jose": "Jose Sanz Sanchez",
+  "Lissette": "Lissette Gabriela Marquez Perales",
+  "Maria Jose": "Maria Jose Lozano Baras"
+ }
+}

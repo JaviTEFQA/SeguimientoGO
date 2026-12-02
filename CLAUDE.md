@@ -14,6 +14,7 @@ El repo solo contiene lo que usan las skills de `.claude/skills/` (limpieza del 
 - `us-acceptance-tests` → `scripts/informes_mcp/us_acceptance_tests.py` (27.03.100 por defecto desde el 26/11/2026).
 - `regresion-movil-2611` → `scripts/informes_mcp/regresion_movil.py` (RFA_26.11.100_Android/iOS/tvOS, desde el 19/11/2026 también PC con RFA_26.11.100_Web + _Web_Aut en Passed, y bugs con fix 26.11.100; creado el 10/11/2026).
 - `revisar-autoustest` → `scripts/informes_mcp/revisar_autoustest.py` (`volcar` y `cruzar`): check AutoUSTest Done frente al comentario de la `[DEV] Automation Test` de cada US en Resolved/Closed; la lectura de los comentarios la hacen agentes con `prompt_lectura.md` del skill (creado el 27/11/2026).
+- `proponer-ejecucion` → `scripts/informes_mcp/proponer_ejecucion.py`: quién tiene la `[QA] US Test Execution` de las US Resolved y propuesta para las que no (diseño, histórico de la épica JEFE, R1/R2, carga); restricciones del equipo en `scripts/informes_mcp/datos/equipo_qa.json`; `--asignar` escribe en Jira (creado el 30/11/2026).
 
 El skill `regresion-2610` se retiró el 04/11/2026 (copia en `C:\Users\JMARTIN\Documents\SeguimientoGO_retirado_20261104`); sus scripts siguen en `scripts/informes_mcp/regresion_pc/`.
 
@@ -30,7 +31,7 @@ pip install -r requirements.txt
 
 Lanza los scripts desde la raíz con `PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe ...` (la consola de Windows es cp1252 y la salida lleva caracteres que no caben).
 
-No hay tests ni linter. Los scripts consultan Jira real (y algunos escriben: `crear_ejecuciones_faltantes.py --crear`, `regresion_pc/crear_rfa.py --crear`); para validar un cambio usa `python -m py_compile <ficheros>` en vez de lanzarlos. Si falla por handshake TLS o timeout contra jira.tid.es, es un corte habitual: reintenta.
+No hay tests ni linter. Los scripts consultan Jira real (y algunos escriben: `crear_ejecuciones_faltantes.py --crear`, `regresion_pc/crear_rfa.py --crear`, `proponer_ejecucion.py --asignar ... --si`); para validar un cambio usa `python -m py_compile <ficheros>` en vez de lanzarlos. Si falla por handshake TLS o timeout contra jira.tid.es, es un corte habitual: reintenta.
 
 ## Credenciales
 
