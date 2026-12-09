@@ -1,6 +1,6 @@
 ---
 name: seguimiento-2703
-description: Seguimiento de la 27.03.100 publicado en claude.ai, con una pestaña de GOSPECS. Antes crea las ejecuciones que falten a los TCs de las US con el diseño y el [DEV] Automation Test en Resolved o Closed. Tiene ejecuciones diarias, una pestaña por plataforma (Android, iOS, PC + BFF, tvOS y Chromecast) con US abiertas, ejecuciones, bugs en Resolved, diseño pendiente y titulares, y la pestaña GOSPECS con el estado de su [TPM] US Specification y, por tecnología, el de la US, su [QA] US Test Design (con quién lo tiene) y su [DEV] Automation Test. Úsalo cuando el usuario pida "el seguimiento de la 27.03", "actualiza la 27.03", "actualiza datos", "las GOSPECS de la 27.03" o el estado de la especificación, el diseño o los acceptance tests de esa versión.
+description: Seguimiento de la 27.03.100 publicado en claude.ai, con una pestaña de GOSPECS. Solo saca datos (no crea ejecuciones ni revisa sobrantes). Tiene ejecuciones diarias, una pestaña por plataforma (Android, iOS, PC + BFF, tvOS y Chromecast) con US abiertas, ejecuciones, bugs en Resolved, diseño pendiente y titulares, y la pestaña GOSPECS con el estado de su [TPM] US Specification y, por tecnología, el de la US, su [QA] US Test Design (con quién lo tiene) y su [DEV] Automation Test. Úsalo cuando el usuario pida "el seguimiento de la 27.03", "actualiza la 27.03", "actualiza datos", "las GOSPECS de la 27.03" o el estado de la especificación, el diseño o los acceptance tests de esa versión.
 ---
 
 # Seguimiento 27.03.100
@@ -13,27 +13,7 @@ Versión 27.03.100, ámbitos `*2703` y pestaña GOSPECS (pedido del usuario el 0
 
 Trabaja en el scratchpad de la sesión (`<scratch>`). Desde la raíz del repo, con el venv y `PYTHONIOENCODING=utf-8`:
 
-0. **Ejecuciones que faltan.** Antes de sacar los datos, crea las ejecuciones de los TCs de las US con el diseño **y** el `[DEV] Automation Test` en Resolved o Closed (pedido del usuario el 15/10/2026: «siempre que pasen una tarea de diseño a resolved o closed, si no tienen ejecuciones los TCs, créalas»; y el 04/11/2026 para la 27.03: muchas US tienen aún la automatización pendiente y, hasta que se cierra, no se sabe qué TCs quedarán automatizados):
-   ```bash
-   .venv/Scripts/python.exe scripts/informes_mcp/crear_ejecuciones_faltantes.py --version 27.03.100 --automation-cerrada --crear
-   ```
-   - Nunca lances la 27.03 sin `--automation-cerrada` (sin él saldrían más de 1000 ejecuciones de US con la automatización abierta). El 04/11/2026 se crearon las primeras 190 (MULTISTC-75278 … MULTISTC-75467). La línea «Esperan a que se cierre su [DEV] Automation Test» dice cuántas US con TCs quedan esperando: dilo en la respuesta y en los titulares de `diario`.
-   - Solo mira US no cerradas. Cada TC (enlace Tests en los dos sentidos) necesita una ejecución con el label de la plataforma de la US; un TC de varias plataformas lleva una por plataforma. Salta los TCs cerrados.
-   - No crea la ejecución de Android, iOS, tvOS ni PC a los TCs automatizados en esa plataforma, salvo que el Test Scope sea End2End o Integration (pedido del usuario el 19/10/2026 para móvil, el 22/10/2026 para PC e Integration el 26/11/2026). Un TC está automatizado en una plataforma si tiene su label o la plataforma marcada en AutoUSTest Done (`customfield_33700`):
-
-     | Plataforma | Label de campaña que no se crea | Label de automatizado | Opción de AutoUSTest Done |
-     |---|---|---|---|
-     | Android | `CC_27.03.100_Android` | `AUTO_ACCEPTANCE_Android` | «Mobile Android» |
-     | iOS | `CC_27.03.100_iOS` | `AUTO_ACCEPTANCE_iOS` | «Mobile iOS» |
-     | tvOS | `CC_27.03.100_tvOS` | `AUTO_ACCEPTANCE_tvOS` | «tvOS» |
-     | PC | `CC_27.03.100_Web` | — (en PC no se usa label) | «PC Client» |
-
-     Salen en la línea «Se saltan por TC automatizado». BFF no entra en la regla.
-   - Si sale la línea «Sobran» (ejecuciones Pending sin asignar ya creadas a TCs automatizados no E2E ni Integration, de antes de la regla o de TCs marcados después), díselo al usuario y pregúntale si las borras. Las de TCs con Test Scope Integration nunca se borran (el script ya no las lista). Antes de borrar cada una comprueba que sigue en Pending, sin asignar y solo con su label de campaña. Para borrar desde Claude, la regla de `.claude/settings.local.json` permite lanzar `borrar_sobrantes.py` del scratchpad con el venv. Las ya ejecutadas no se tocan. Histórico: 26/11/2026, 8 borradas en la 27.03; 29/11/2026, 249 borradas (las sin comentarios de 269 sobrantes creadas el 27/11 por la tarde; las 20 con comentarios se dejaron, a petición del usuario).
-   - Cuando el usuario pida «mira si hay pruebas automáticas nuevas con ejecuciones», usa las líneas «Sobran» y «Ejecuciones ya hechas o asignadas de TC automatizado» de este mismo script y di qué ha cambiado respecto al corte anterior.
-   - Crea en Pending y sin asignar; Jira no deja poner el componente por la API.
-   - Si crea alguna, dilo en la respuesta (cuántas, por label y de qué US) y menciónalo en los titulares de `diario`.
-   - Si sale un error de Jira distinto de un corte de conexión, para y avisa al usuario en vez de seguir.
+Desde el 03/12/2026 el skill solo saca datos (pedido del usuario: «quita de la skill el chequeo de los tcs creados y de los que sobran, limítame a escupirme los datos»). No lances `crear_ejecuciones_faltantes.py` ni hables de ejecuciones creadas o sobrantes salvo que el usuario lo pida aparte (ver Notas).
 
 1. **Datos** (solo leen de Jira):
    ```bash
@@ -58,14 +38,16 @@ Trabaja en el scratchpad de la sesión (`<scratch>`). Desde la raíz del repo, c
    .venv/Scripts/python.exe scripts/informes_mcp/seguimiento_versiones_html.py <scratch>/corte_2703.md <scratch>/seguimiento_27.03.100.html <scratch>/titulares_2703.json --diario <scratch>/diario_2703.md --version 27.03.100 --gospecs <scratch>/gospecs_2703.html
    ```
    - La pestaña «Ejecuciones diarias» sale la primera y abierta por defecto.
-   - En cada plataforma la primera tabla es «User Stories no cerradas» (antes que «Avance de todas las User Stories»), y lleva la columna «Automation Test» con la subtarea `[DEV] Automation Test` de la US y su estado (pedido del usuario el 26/11/2026). Se ordena por el estado de la US (Resolved primero) y, dentro de cada estado, por el de la Automation Test: Closed, Resolved, Code Review, In Progress, Open, Impeded y sin subtarea.
-   - Los porcentajes de cada plataforma (tarjeta y tabla «Avance de todas las User Stories», sección E del corte) cuentan todas las US de la versión, cerradas incluidas, y solo los TCs con ejecución, por su última ejecución (pedido del usuario el 22/10/2026). Las ejecuciones con label de la versión de TCs que ya no cuelgan de ninguna US de la versión no cuentan. En los titulares usa las cifras de la línea «TCs con ejecución» del bloque D.
-   - «% P + auto» (línea «Todos los TCs» del bloque D y debajo del % en la tarjeta): todos los TCs de todas las US, contando como Passed los que no tienen ejecución y están automatizados en la plataforma de la US y no son End2End ni Integration (la misma regla que `crear_ejecuciones_faltantes.py`). La tabla E separa «Sin ejec. (auto)» y «Sin ejec. (manual)»; avisa en los titulares de los manuales.
-   - En la tabla «User Stories no cerradas» las cifras son clicables (pedido del usuario el 19/10/2026): TCs abre los TCs de la US en Jira; P, F, I y Pe la última ejecución de cada TC en ese estado; Sin eje. los TCs sin ejecución. Si muestras las tablas en el chat, quita los enlaces y deja solo la cifra.
+   - La tabla 2b del diario (por plataforma, ejecuciones de hoy y de campaña) lleva al final «Bugs abiertos (total)»: todos los Bugs y Sub-Bugs abiertos en la plataforma, estén en el estado que estén (sub-bugs de sus US de la versión, con fixVersion de la versión y su componente, o detectados por sus ejecuciones de campaña), con enlace a Jira (pedido del usuario el 09/12/2026).
+   - Al final de la pestaña «Ejecuciones diarias» va el gráfico «Bugs y Sub-Bugs abiertos por persona» (sección 2c del diario): esos mismos bugs por quién los abrió (reporter), en barras apiladas por estado actual con un color fijo por estado, el total al final de la barra (enlace a Jira) y la tabla en «Ver la tabla» (pedido del usuario el 09/12/2026).
+   - En cada plataforma hay una sola tabla de US, «User Stories» (sección A del corte): primero las no cerradas y al final las Closed (pedido del usuario el 09/12/2026; sustituye a la antigua «Avance de todas las User Stories»). Lleva la columna «Automation Test» con la subtarea `[DEV] Automation Test` de la US y su estado (pedido del usuario el 26/11/2026). Se ordena por el estado de la US (Resolved primero, Closed al final) y, dentro de cada estado, por el de la Automation Test: Closed, Resolved, Code Review, In Progress, Open, Impeded y sin subtarea.
+   - Los porcentajes de cada plataforma (tarjeta y línea «TCs con ejecución» del bloque D) cuentan todas las US de la versión, cerradas incluidas, y solo los TCs con ejecución, por su última ejecución (pedido del usuario el 22/10/2026). Las ejecuciones con label de la versión de TCs que ya no cuelgan de ninguna US de la versión no cuentan. En los titulares usa esas cifras.
+   - «% P + auto» (línea «Todos los TCs» del bloque D y debajo del % en la tarjeta): todos los TCs de todas las US, contando como Passed los que no tienen ejecución y están automatizados en la plataforma de la US y no son End2End ni Integration (la misma regla que `crear_ejecuciones_faltantes.py`); la misma línea da los que quedan sin ejecución ni automatizar.
+   - En la tabla «User Stories» las cifras son clicables (pedido del usuario el 19/10/2026): TCs abre los TCs de la US en Jira; P, F, I y Pe la última ejecución de cada TC en ese estado; Sin eje. los TCs sin ejecución. Si muestras las tablas en el chat, quita los enlaces y deja solo la cifra.
 
 4. **Publicar.** Con la herramienta Artifact, lee primero la página (`action: "read"` con la URL de arriba) y publica el HTML pasando esa URL como `url`. No pases `icon`.
 
-5. **Respuesta.** Da el enlace y, en pocas líneas, qué ha cambiado desde el corte anterior (ejecuciones, US cerradas, bugs en Resolved, diseño, [TPM] y Automation Test). Si el usuario pide las tablas en el chat, muéstralas completas por plataforma.
+5. **Respuesta.** Da el enlace y, en pocas líneas, las cifras y qué ha cambiado desde el corte anterior (ejecuciones, US cerradas, bugs en Resolved, diseño, [TPM] y Automation Test). Nada de ejecuciones creadas ni sobrantes. Si el usuario pide las tablas en el chat, muéstralas completas por plataforma.
 
 ## Pestaña GOSPECS
 
@@ -90,5 +72,6 @@ Es una única tabla (formato pedido por el usuario el 04/11/2026; no añadas avi
 - Chromecast no tiene label de campaña: sale con US, bugs y diseño, sin ejecuciones.
 - El diseño pendiente no cuenta las subtareas `[QA] US Test Design` en Resolved. La tabla de diseño pendiente lleva el GOSPECS del que cuelga la US y el estado de su `[TPM] US Specification` (pedido del usuario el 20/10/2026). Especificación Closed con diseño QA parado es lo que hay que señalar.
 - La página la comparte el usuario desde su menú Share; Claude no puede cambiar eso.
+- Crear ejecuciones y revisar sobrantes, solo si el usuario lo pide aparte (fue el paso 0 del skill hasta el 03/12/2026): `crear_ejecuciones_faltantes.py --version 27.03.100 --automation-cerrada` (con `--crear` para crearlas; nunca sin `--automation-cerrada`). Sin `--crear` solo lista: «A crear», «Sobran» y «Esperan a que se cierre su [DEV] Automation Test». No crea a TCs automatizados en esa plataforma (label `AUTO_ACCEPTANCE_<plataforma>` o AutoUSTest Done) salvo End2End o Integration. Para borrar sobrantes, criterio en la memoria `sobrantes-sin-integration` y confirmación del usuario.
 
 Responde en español, como el resto del repo.

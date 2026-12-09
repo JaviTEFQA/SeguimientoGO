@@ -41,9 +41,13 @@ jira_report_*.html
 # Scripts temporales de debug
 _debug_*.py
 
-# Datos exportados de Jira para la regresión (internos, se regeneran con la skill)
-scripts/informes_mcp/regresion_pc/*.json
-
 # Estado local de Claude Code
 .claude/scheduled_tasks.lock
 .claude/settings.local.json
+
+# Salidas de lanzar_2703.py (datos internos de Jira, se regeneran)
+salidas/
+
+# Instalables de las apps (pesados, no son código)
+aplicaciones/
+*.apk

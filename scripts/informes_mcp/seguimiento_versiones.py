@@ -3,15 +3,15 @@
 """Seguimiento por versión y plataforma (US abiertas, bugs a Resolved, diseño pendiente).
 
 Para cada ámbito (versión + componentes + labels de campaña) vuelca por consola:
-  A. User Stories no cerradas: estado, QA de ejecución, avance de sus TCs
-     (última ejecución por TC: Passed / Failed / Impeded / Pending / sin ejecución)
+  A. Todas las User Stories, las no cerradas primero y las Closed al final: estado, QA de ejecución,
+     avance de sus TCs (última ejecución por TC: Passed / Failed / Impeded / Pending / sin ejecución)
      y bugs asociados sin cerrar (sub-bugs hijos + enlazados con "detects").
   B. Bugs y Sub-Bugs que están ahora en Resolved (pendientes de verificar).
   C. User Stories con la subtarea [QA] US Test Design ni Closed ni Resolved (o sin subtarea).
-  E. Avance de todas las User Stories, cerradas incluidas: % Passed sobre los TCs con ejecución
+  D. Cifras de resumen de la campaña para redactar los titulares: % Passed sobre los TCs con ejecución
      (última ejecución por TC) y % Passed + auto sobre todos los TCs, contando como Passed los que no
-     tienen ejecución y están automatizados en la plataforma; el total cuenta cada TC una vez.
-  D. Cifras de resumen de la campaña para redactar los titulares.
+     tienen ejecución y están automatizados en la plataforma; cada TC cuenta una vez.
+     (La tabla E de avance de todas las US se quitó el 09/12/2026: la A ya lleva las Closed.)
 
 Uso:
     python scripts/informes_mcp/seguimiento_versiones.py            # todos los ámbitos
@@ -120,11 +120,11 @@ def ambito(a):
     # Bugs abiertos por US: sub-bugs hijos + enlazados con "detects"
     abiertas = [u for u in us if u["fields"]["status"]["name"] != "Closed"]
     hijos = defaultdict(list)
-    for bloque in trozos([u["key"] for u in abiertas]):
+    for bloque in trozos(keys):
         for s in buscar(f'issuetype in {TIPOS_BUG} AND parent in ({",".join(bloque)}) AND status != Closed',
                         ["status", "parent"]):
             hijos[s["fields"]["parent"]["key"]].append(f'{s["key"]} ({s["fields"]["status"]["name"]})')
-    for u in abiertas:
+    for u in us:
         for l in u["fields"].get("issuelinks") or []:
             o = l.get("outwardIssue") or l.get("inwardIssue")
             if (l["type"]["outward"] != "detects" or not o or o["fields"]["issuetype"]["name"] not in TIPOS
@@ -133,9 +133,10 @@ def ambito(a):
                 continue
             hijos[u["key"]].append(f'{o["key"]} ({o["fields"]["status"]["name"]}, enlazado)')
 
-    # A. US no cerradas
-    print(f"## A. User Stories no cerradas ({len(abiertas)} de {len(us)})\n")
-    orden = {"Resolved": 0, "Reopened": 1, "Impeded": 2, "In Progress": 3, "Code Review": 4}
+    # A. Todas las US: las no cerradas primero y las Closed al final (pedido del usuario el 09/12/2026;
+    # sustituye a la antigua tabla E de avance de todas las US)
+    print(f"## A. User Stories ({len(abiertas)} no cerradas de {len(us)}, las Closed al final)\n")
+    orden = {"Resolved": 0, "Reopened": 1, "Impeded": 2, "In Progress": 3, "Code Review": 4, "Closed": 99}
     filas, tc_tot = [], Counter()
     # Dentro de cada estado de la US, por el de su [DEV] Automation Test: de lo hecho a lo parado
     # (pedido del usuario el 26/11/2026: Resolved primero y dentro Closed … In Progress … Open)
@@ -145,11 +146,11 @@ def ambito(a):
         s = buscar_subtarea(u, DEV_ACCEPTANCE)
         return orden_at.get(s["fields"]["status"]["name"].lower(), 6) if s else 7
 
-    for u in sorted(abiertas, key=lambda u: (orden.get(u["fields"]["status"]["name"], 9), clave_at(u), u["key"])):
+    for u in sorted(us, key=lambda u: (orden.get(u["fields"]["status"]["name"], 9), clave_at(u), u["key"])):
         f = u["fields"]
         tcs = test_cases(f, sin_cerrados=True)
-        c = Counter(ult.get(t, ("Sin ejecución",))[0] for t in tcs)
-        tc_tot += c
+        if f["status"]["name"] != "Closed":
+            tc_tot += Counter(ult.get(t, ("Sin ejecución",))[0] for t in tcs)
         # Cada cifra enlaza a su búsqueda en Jira: TCs, última ejecución por estado o TCs sin ejecución
         ej = {s: [ult[t][2] for t in tcs if t in ult and ult[t][0] == s] for s in ESTADOS}
         # Estado de la subtarea [DEV] Automation Test (pedido del usuario el 26/11/2026): "CLAVE Estado"
@@ -209,43 +210,29 @@ def ambito(a):
         tabla(["US", "Estado US", "Plat.", "Asunto", "Subtarea diseño", "Estado", "Asignada a", "TCs ya enlazados",
                "GOSPECS", "[TPM] Spec"], filas)
 
-    # E. Avance de todas las US, cerradas incluidas (pedido del usuario el 22/10/2026), con dos porcentajes:
+    # Avance de todas las US, cerradas incluidas, para las cifras de D (la tabla E que lo mostraba se quitó el
+    # 09/12/2026), con dos porcentajes:
     #   % P        = TCs cuya última ejecución es Passed / TCs con alguna ejecución de la campaña.
     #   % P + auto = (Passed + TCs sin ejecución automatizados) / todos los TCs. Solo cuenta como Passed el TC
     #                sin ejecución que está automatizado en la plataforma de la US y no es End2End ni Integration (la misma regla
-    #                que crear_ejecuciones_faltantes.py); el resto sale aparte como «Sin ejec. (manual)»
-    #                (pedido del usuario el 28/10/2026).
-    print(f"## E. Avance de todas las User Stories ({len(us)}, % P solo TCs con ejecución; % P + auto con todos)\n")
-    orden_e = {**orden, "Closed": 8}
+    #                que crear_ejecuciones_faltantes.py) (pedido del usuario el 28/10/2026).
     info_tc = {}
     for bloque in trozos(sorted({t for u in us for t in test_cases(u["fields"], sin_cerrados=True) if t not in ult})):
         for t in buscar(f'key in ({",".join(bloque)})', ["labels", AUTOUSTEST_DONE, TEST_SCOPE]):
             info_tc[t["key"]] = t["fields"]
-    filas, todos, todos_tc, autos = [], set(), set(), set()
+    todos, todos_tc, autos = set(), set(), set()
     pct = lambda a, b: f"{100 * a / b:.1f}%" if b else "—"
-    for u in sorted(us, key=lambda u: (orden_e.get(u["fields"]["status"]["name"], 7), u["key"])):
+    for u in us:
         f = u["fields"]
         tcs = test_cases(f, sin_cerrados=True)
-        con = [t for t in tcs if t in ult]
-        sin = [t for t in tcs if t not in ult]
         plats = [c["name"] for c in f["components"] if c["name"] in comps]
-        auto = [t for t in sin if t in info_tc and any(automatizado(info_tc[t], c) for c in plats)]
-        manual = [t for t in sin if t not in auto]
-        todos.update(con)
+        todos.update(t for t in tcs if t in ult)
         todos_tc.update(tcs)
-        autos.update(auto)
-        ej = {s: [ult[t][2] for t in con if ult[t][0] == s] for s in ESTADOS}
-        filas.append([u["key"], f["status"]["name"], plat(f), corto(f["summary"], 60), enlace_jql(con),
-                      *(enlace_jql(ej[s]) for s in ESTADOS), pct(len(ej["Passed"]), len(con)),
-                      enlace_jql(auto), enlace_jql(manual), pct(len(ej["Passed"]) + len(auto), len(tcs))])
+        autos.update(t for t in tcs if t not in ult and t in info_tc
+                     and any(automatizado(info_tc[t], c) for c in plats))
     tc_ej = Counter(ult[t][0] for t in todos)
     n_tc, n_sin = len(todos), len(todos_tc - todos)
-    n_auto = len(autos - todos)
-    filas.append(["**Total**", "—", "—", "TCs distintos (un TC de varias US cuenta una vez)", n_tc,
-                  *(tc_ej[s] for s in ESTADOS), pct(tc_ej["Passed"], n_tc),
-                  n_auto, n_sin - n_auto, pct(tc_ej["Passed"] + n_auto, len(todos_tc))])
-    tabla(["US", "Estado", "Plat.", "Asunto", "TCs con ejec.", "P", "F", "I", "Pe", "% P",
-           "Sin ejec. (auto)", "Sin ejec. (manual)", "% P + auto"], filas)
+    n_auto = len(autos)
 
     # D. Resumen
     n = sum(tot.values())
@@ -262,7 +249,7 @@ def ambito(a):
         f"{s} {tot[s]} ({100 * tot[s] / n:.1f}%)" if n else f"{s} 0" for s in ESTADOS))
     print(f"- TCs de US abiertas (última ejecución): {dict(tc_tot)}")
     print(f"- Bugs en Resolved: {len(bugs)} · US abiertas con bugs sin cerrar: "
-          f"{sum(1 for u in abiertas if hijos[u['key']])} ({sum(len(h) for h in hijos.values())} bugs)")
+          f"{sum(1 for u in abiertas if hijos[u['key']])} ({sum(len(hijos[u['key']]) for u in abiertas)} bugs)")
     if a["diseno"]:
         print(f"- Diseño pendiente: {len(sin_dis)} · sin asignar: "
               f"{sum(1 for _, s in sin_dis if s and not s['fields'].get('assignee'))}"

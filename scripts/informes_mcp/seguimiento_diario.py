@@ -20,25 +20,29 @@ Uso:
         --labels CC_26.11.100_Android CC_26.11.100_iOS CC_26.11.100_tvOS CC_26.11.100_Web CC_26.11.100_BFF \\
         --solo-ejecuciones
 
-Con varios labels añade el desglose por label (2b). --solo-ejecuciones se queda en las
-secciones 1, 2 y 2b (sin bugs ni US, que en la 26.11 salen de seguimiento_versiones.py).
+Con varios labels añade el desglose por label (2b), con los Bugs y Sub-Bugs abiertos de cada
+plataforma, y esos bugs por quién los abrió y su estado (2c). --solo-ejecuciones se queda en las secciones 1, 2 y 2b (sin bugs ni US, que en la
+26.11 salen de seguimiento_versiones.py).
 """
 import argparse
 import sys
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from pathlib import Path
-
-import requests
+from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from jira_tc_report import JIRA_BASE_URL, SSL_VERIFY, get_headers  # noqa: E402
+from jira_tc_report import JIRA_BASE_URL, jira_search  # noqa: E402
 from refrescar_datos import nombre, subtareas_qa, tc_cerrado, test_cases, trozos  # noqa: E402
 
 VERSION = "26.10.100"
 LABELS = ("CC_26.10.100_Web", "CC_26.10.100_BFF")
+# Sufijo del label de campaña -> componente de Jira de esa plataforma
+COMP_LABEL = {"Android": "Mobile Android", "iOS": "Mobile iOS", "tvOS": "tvOS", "Web": "PC Client", "BFF": "GoBFF"}
+# Estados de los bugs en el orden del flujo (columnas de la 2c y colores fijos del gráfico); el resto va a "Otros"
+ORDEN_BUG = ["Open", "In Progress", "Code Review", "Impeded", "Resolved", "Closed", "Reopened"]
 TIPOS_BUG = '(Bug, Sub-Bug, "Bug SubTask")'
 ESTADOS = ["Passed", "Failed", "Impeded", "Pending"]
 # Festivos nacionales/Madrid que no cuentan como día laborable anterior
@@ -46,20 +50,8 @@ FESTIVOS = {"2026-10-12", "2026-11-02", "2026-11-09", "2026-12-07", "2026-12-08"
 
 
 def buscar(jql, fields, expand=None):
-    """Búsqueda JQL paginada, con expand opcional (changelog)."""
-    out, start = [], 0
-    while True:
-        params = {"jql": jql, "fields": ",".join(fields), "maxResults": 100, "startAt": start}
-        if expand:
-            params["expand"] = expand
-        r = requests.get(f"{JIRA_BASE_URL}/rest/api/2/search", headers=get_headers(),
-                         params=params, verify=SSL_VERIFY, timeout=60)
-        r.raise_for_status()
-        d = r.json()
-        out += d["issues"]
-        start += len(d["issues"])
-        if not d["issues"] or start >= d["total"]:
-            return out
+    """Búsqueda JQL paginada, con expand opcional (changelog) y reintentos."""
+    return jira_search(jql, fields, expand=expand)
 
 
 def fecha(s):
@@ -93,6 +85,45 @@ def tabla(cab, filas):
     for f in filas:
         print("| " + " | ".join(str(c) for c in f) + " |")
     print()
+
+
+def bugs_por_plataforma(version, labels, us, ejes):
+    """{label: {claves}} con todos los Bugs y Sub-Bugs abiertos en la campaña de cada plataforma, estén en
+    el estado que estén: los sub-bugs de las US de la versión con su componente, los que tienen la
+    fixVersion y su componente y los enlazados con "detects" a una ejecución con ese label
+    (pedido del usuario el 09/12/2026; primero solo los no Resolved/Closed, luego el total)."""
+    comp_de = {COMP_LABEL[l.rsplit("_", 1)[-1]]: l for l in labels if l.rsplit("_", 1)[-1] in COMP_LABEL}
+    out = {l: set() for l in labels}
+    tipos = TIPOS_BUG.strip("()").replace('"', "").split(", ")
+
+    def es_bug(i):
+        return i["fields"]["issuetype"]["name"] in tipos
+
+    comps_us = {u["key"]: [c["name"] for c in u["fields"]["components"]] for u in us}
+    cond = f"issuetype in {TIPOS_BUG}"
+    for bloque in trozos(comps_us):
+        for b in buscar(f'{cond} AND parent in ({",".join(bloque)})', ["parent"]):
+            for c in comps_us[b["fields"]["parent"]["key"]]:
+                if c in comp_de:
+                    out[comp_de[c]].add(b["key"])
+    for b in buscar(f'{cond} AND fixVersion = "{version}"', ["components"]):
+        for c in b["fields"]["components"]:
+            if c["name"] in comp_de:
+                out[comp_de[c["name"]]].add(b["key"])
+    for e in ejes:
+        lab = next((l for l in e["fields"]["labels"] if l in out), None)
+        for l in e["fields"].get("issuelinks") or []:
+            o = l.get("outwardIssue")
+            if lab and o and l["type"]["outward"] == "detects" and es_bug(o):
+                out[lab].add(o["key"])
+    return out
+
+
+def enlace_claves(claves):
+    """Celda markdown "[n](búsqueda de Jira)"; "0" si no hay ninguna."""
+    if not claves:
+        return 0
+    return f"[{len(claves)}]({JIRA_BASE_URL}/issues/?jql={quote(f'key in ({",".join(sorted(claves))}) ORDER BY key')})"
 
 
 def main():
@@ -212,14 +243,31 @@ def main():
     # 2b. Desglose por label (solo si hay varios)
     if len(labels) > 1:
         print("## 2b. Por plataforma (label de campaña)\n")
+        bugs_plat = bugs_por_plataforma(version, labels, us, ejes)
         filas = []
         for lab in labels:
             h, m, c = por_label["hoy"][lab], por_label["ant_hora"][lab], por_label["camp"][lab]
             n, tot = sum(h.values()), sum(c.values())
             filas.append([lab, h["Passed"], h["Failed"], h["Impeded"], n, sum(m.values()), f"{n - sum(m.values()):+d}",
-                          *[c[s] for s in ESTADOS], tot, f"{100 * c['Passed'] / tot:.1f}" if tot else "—"])
+                          *[c[s] for s in ESTADOS], tot, f"{100 * c['Passed'] / tot:.1f}" if tot else "—",
+                          enlace_claves(bugs_plat[lab])])
         tabla(["Label", "Hoy P", "Hoy F", "Hoy I", "Hoy total", f"{ant0:%a} hasta {ant_hora:%H:%M}", "Δ misma hora",
-               *ESTADOS, "Total campaña", "% P"], filas)
+               *ESTADOS, "Total campaña", "% P", "Bugs abiertos (total)"], filas)
+
+        # 2c. Esos mismos bugs por quién los abrió (reporter) y su estado (pedido del usuario el 09/12/2026)
+        todas = sorted(set().union(*bugs_plat.values()))
+        det = [b for bloque in trozos(todas) for b in buscar(f'key in ({",".join(bloque)})', ["reporter", "status"])]
+        por = defaultdict(lambda: defaultdict(list))
+        for b in det:
+            st = b["fields"]["status"]["name"]
+            por[nombre(b["fields"].get("reporter")).title() or "Sin reporter"][st if st in ORDEN_BUG else "Otros"].append(b["key"])
+        cols = [s for s in [*ORDEN_BUG, "Otros"] if any(p[s] for p in por.values())]
+        print(f"## 2c. Bugs y Sub-Bugs abiertos por persona ({len(det)})\n")
+        filas = []
+        for w in sorted(por, key=lambda w: (-sum(len(v) for v in por[w].values()), w)):
+            filas.append([w, *[len(por[w][s]) for s in cols], enlace_claves([k for v in por[w].values() for k in v])])
+        filas.append(["**Total**", *[sum(len(por[w][s]) for w in por) for s in cols], len(det)])
+        tabla(["Persona", *cols, "Total"], filas)
     if args.solo_ejecuciones:
         return
 

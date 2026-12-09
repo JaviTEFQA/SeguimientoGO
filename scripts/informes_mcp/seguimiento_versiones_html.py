@@ -3,7 +3,7 @@
 
 La página no lleva esqueleto <html>/<body> (lo pone claude.ai al publicar): un resumen por
 plataforma con la barra de TCs con ejecución, los avisos comunes y una pestaña por plataforma con
-sus tablas E (avance de todas las US, % Passed sobre TCs con ejecución), A (US no cerradas),
+sus tablas A (todas las US, las Closed al final),
 B (bugs en Resolved) y C (diseño pendiente). Con --diario
 añade delante la pestaña "Ejecuciones diarias" (hoy por persona, totales y desglose por label) y con
 --gospecs añade al final la pestaña "GOSPECS" (fragmento de seguimiento_gospecs.py --fragmento).
@@ -77,7 +77,7 @@ def fmt(cab, val):
         k, st = v.split(" ", 1)
         return f'<td><a class="k" href="{JIRA}{escape(k)}">{escape(k)}</a> {badge(st)}</td>'
     cls = {"P": "nok", "Passed": "nok", "Hoy P": "nok", "F": "nbad", "Failed": "nbad", "Hoy F": "nbad",
-           "I": "nbad", "Impeded": "nbad", "Hoy I": "nbad", "Pe": "nwarn", "Pending": "nwarn", "Sin eje.": "nmut"}.get(cab, "")
+           "I": "nbad", "Impeded": "nbad", "Hoy I": "nbad", "Bugs abiertos (total)": "nbad", "Pe": "nwarn", "Pending": "nwarn", "Sin eje.": "nmut"}.get(cab, "")
     m = RE_CIFRA_ENLACE.fullmatch(v)
     if m:  # cifra con su búsqueda de Jira (tabla A): "[n](url)"
         return f'<td class="n {cls}"><a href="{escape(m.group(2))}" target="_blank" rel="noopener">{m.group(1)}</a></td>'
@@ -101,17 +101,15 @@ AYUDA = {
     "QA ejecución": "Dueño de la subtarea [QA] US Test Execution de la US",
     "Automation Test": "Subtarea [DEV] Automation Test de la US y su estado",
     "TCs": "Test Cases enlazados a la US (enlace Tests)",
-    "TCs con ejec.": "Test Cases de la US que tienen al menos una ejecución de la campaña",
     "P": "TCs cuya última ejecución está en Passed",
     "F": "TCs cuya última ejecución está en Failed",
     "I": "TCs cuya última ejecución está en Impeded",
     "Pe": "TCs cuya última ejecución está en Pending (creada pero sin ejecutar)",
     "Sin eje.": "TCs de la US sin ninguna ejecución de la campaña",
     "% P": "Passed sobre el total",
-    "Sin ejec. (auto)": "TCs sin ejecución pero automatizados en la plataforma y no End2End ni Integration: cuentan como Passed en % P + auto",
-    "Sin ejec. (manual)": "TCs sin ejecución y sin automatizar: falta crear o ejecutar su prueba manual",
-    "% P + auto": "Passed sobre todos los TCs de la US, contando como Passed los automatizados sin ejecución",
     "Bugs sin cerrar": "Bugs y Sub-Bugs de la US que no están en Closed",
+    "Bugs abiertos (total)": "Todos los Bugs y Sub-Bugs abiertos en la plataforma, estén en el estado que estén: "
+                             "sub-bugs de sus US de la versión, con su fixVersion o detectados por sus ejecuciones de campaña",
     "Bug": "Bug o Sub-Bug de Jira",
     "Tipo": "Bug o Sub-Bug",
     "Comp.": "Componente en Jira",
@@ -181,14 +179,14 @@ def seccion(md, letra):
 
 def cifras(md):
     d = {}
-    # TCs con ejecución de todas las US (cerradas incluidas), por su última ejecución: lo mismo que la tabla E
+    # TCs con ejecución de todas las US (cerradas incluidas), por su última ejecución (línea «TCs con ejecución» del bloque D)
     m = re.search(r"^- TCs con ejecución.*?Passed (\d+).*?Failed (\d+).*?Impeded (\d+).*?Pending (\d+)", md, re.M)
     d["P"], d["F"], d["I"], d["Pe"] = (int(x) for x in m.groups()) if m else (0, 0, 0, 0)
     # Todos los TCs de todas las US, con los que no tienen ejecución contados como Passed (automatizados)
     m = re.search(r"^- Todos los TCs.*?\((\d+)\): Passed (\d+)", md, re.M)
     d["todos"], d["P_auto"] = (int(m.group(1)), int(m.group(2))) if m else (0, 0)
     m = re.search(r"- US: (\d+) total", md); d["us"] = int(m.group(1)) if m else 0
-    m = re.search(r"User Stories no cerradas \((\d+) de", md); d["abiertas"] = int(m.group(1)) if m else 0
+    m = re.search(r"User Stories \((\d+) no cerradas de", md); d["abiertas"] = int(m.group(1)) if m else 0
     m = re.search(r"Bugs en Resolved: (\d+)", md); d["bugs"] = int(m.group(1)) if m else 0
     m = re.search(r"Diseño pendiente: (\d+) · sin asignar: (\d+)", md)
     d["dis"], d["dis_sin"] = (int(m.group(1)), int(m.group(2))) if m else (0, 0)
@@ -205,6 +203,38 @@ def barra(d):
 
 def enlazar(t):
     return RE_KEY.sub(lambda m: f'<a href="{JIRA}{m.group(1)}">{m.group(1)}</a>', t)
+
+
+# Color fijo por estado de bug (paleta categórica validada, en el orden del flujo): no cambia aunque falte un estado
+COLOR_BUG = {"Open": 1, "In Progress": 2, "Code Review": 3, "Impeded": 4, "Resolved": 5, "Closed": 6, "Reopened": 7, "Otros": 8}
+
+
+def grafico_bugs(md):
+    """Barras apiladas horizontales: bugs y sub-bugs por persona (reporter) y estado, con la tabla debajo."""
+    filas = [[c.strip() for c in l.strip().strip("|").split("|")] for l in md.splitlines() if l.startswith("|")]
+    if len(filas) < 3:
+        return '<p class="vacio">Nada en esta sección.</p>'
+    cabs, datos = filas[0], [f for f in filas[2:] if not f[0].startswith("**")]
+    estados = cabs[1:-1]
+    num = lambda v: int(RE_CIFRA_ENLACE.fullmatch(v).group(1)) if RE_CIFRA_ENLACE.fullmatch(v) else int(v or 0)
+    tope = max(num(f[-1]) for f in datos) or 1
+    ley = "".join(f'<span><i style="background:var(--c{COLOR_BUG.get(s, 8)})"></i>{escape(s)}</span>' for s in estados)
+    trs = []
+    for f in datos:
+        quien, total = f[0], num(f[-1])
+        segs = "".join(
+            f'<i style="flex:{n} 0 0;background:var(--c{COLOR_BUG.get(s, 8)})" '
+            f'data-tip="{escape(quien)} · {escape(s)}: {n}"></i>'
+            for s, n in ((s, num(v)) for s, v in zip(estados, f[1:-1])) if n)
+        m = RE_CIFRA_ENLACE.fullmatch(f[-1])
+        tot = (f'<a href="{escape(m.group(2))}" target="_blank" rel="noopener">{total}</a>' if m else str(total))
+        trs.append(f'<div class="gb-f"><span class="gb-n" title="{escape(quien)}">{escape(quien)}</span>'
+                   f'<span class="gb-t"><span class="gb-b" style="width:calc((100% - 48px) * {total / tope:.4f})">{segs}</span>'
+                   f'<span class="gb-v">{tot}</span></span></div>')
+    return (f'<div class="gb"><div class="leyenda">{ley}</div>'
+            f'<div class="gb-filas" role="img" aria-label="Bugs y Sub-Bugs por persona y estado; el detalle está en la tabla">{"".join(trs)}</div>'
+            f'<div class="gb-tip" hidden></div></div>'
+            f'<details class="gb-tabla"><summary>Ver la tabla</summary>{tabla(md)}</details>')
 
 
 tarjetas, paneles, botones = [], [], []
@@ -231,6 +261,12 @@ if DIARIO:
                      f'<p class="nota"><b>Sin ejecutar hoy (última ejecución):</b> {linea("Sin ejecutar hoy (última ejecución)")}</p>')
         if cuerpo:
             partes.append(f"<section><h3>{nombre}</h3>{tabla(cuerpo)}{extra}</section>")
+    # Al final de todo, el gráfico de bugs por persona y estado (pedido del usuario el 09/12/2026)
+    tit_bugs, cuerpo = dsec("2c")
+    if cuerpo:
+        n = re.search(r"\((\d+)\)\s*$", tit_bugs)
+        partes.append(f'<section><h3>Bugs y Sub-Bugs abiertos por persona <span class="cnt">'
+                      f'{n.group(1) + " · " if n else ""}por quién los abrió y su estado actual</span></h3>{grafico_bugs(cuerpo)}</section>')
     tits = "".join(f"<li>{enlazar(t)}</li>" for t in TITULARES.get("diario", []))
     botones.append('<button type="button" role="tab" class="tab" id="tab-diario" data-tab="diario" aria-selected="true">Ejecuciones diarias</button>')
     paneles.append(f'<div class="panel" role="tabpanel" id="panel-diario" aria-labelledby="tab-diario">'
@@ -254,8 +290,8 @@ for i, (pid, tit, corto) in enumerate(PLATS):
     botones.append(f'<button type="button" role="tab" class="tab" id="tab-{pid}" data-tab="{pid}" aria-selected="{"true" if pid == PRIMERA else "false"}">{corto}</button>')
     secs = []
     # US no cerradas primero (pedido del usuario el 26/11/2026)
-    for letra, nombre in (("A", "User Stories no cerradas"), ("E", "Avance de todas las User Stories"),
-                          ("B", "Bugs y Sub-Bugs en Resolved"), ("C", "Diseño de pruebas pendiente")):
+    for letra, nombre in (("A", "User Stories"), ("B", "Bugs y Sub-Bugs en Resolved"),
+                          ("C", "Diseño de pruebas pendiente")):
         t, cuerpo = seccion(md, letra)
         n = re.search(r"\(([^)]*)\)\s*$", t)
         nota = f'<p class="nota">{escape(NOTAS[pid])}</p>' if letra == "B" and pid in NOTAS else ""
@@ -278,12 +314,12 @@ html = f"""<title>Seguimiento {VERSION}</title>
 /* Layout: cinco tarjetas de plataforma (resumen y acceso), avisos comunes y una pestaña por plataforma con sus tablas */
 :root{{--bg:#f4f6f8;--card:#fff;--fg:#1b2230;--mut:#5f6879;--line:#dfe3e9;--acc:#2754c5;--accbg:#e8eefc;
 --ok:#e3f4e8;--okf:#13703a;--warn:#fff2d4;--warnf:#855700;--bad:#fde6e4;--badf:#b42318;--na:#eceff3;--naf:#4f5869;
---sP:#2f9e5b;--sF:#d6453b;--sI:#e08a1e;--sPe:#c9ced8;
+--sP:#2f9e5b;--sF:#d6453b;--sI:#e08a1e;--sPe:#c9ced8;--c1:#257de0;--c2:#f47230;--c3:#00b894;--c4:#f2a600;--c5:#ee7fac;--c6:#008a17;--c7:#6a4ce2;--c8:#ec4647;
 --sans:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;--mono:ui-monospace,"Cascadia Mono",Consolas,monospace}}
 @media (prefers-color-scheme:dark){{:root:not([data-theme="light"]){{--bg:#11141a;--card:#191e27;--fg:#e4e8ef;--mut:#98a1b1;--line:#2a313d;--acc:#8fb0ff;--accbg:#1c2744;
---ok:#133420;--okf:#7fdc9c;--warn:#372a0e;--warnf:#f2c46b;--bad:#3b1918;--badf:#f59a96;--na:#242a34;--naf:#b3bbca;--sP:#4cc27e;--sF:#ef6b60;--sI:#f0a43f;--sPe:#4a5262;color-scheme:dark}}}}
+--ok:#133420;--okf:#7fdc9c;--warn:#372a0e;--warnf:#f2c46b;--bad:#3b1918;--badf:#f59a96;--na:#242a34;--naf:#b3bbca;--sP:#4cc27e;--sF:#ef6b60;--sI:#f0a43f;--sPe:#4a5262;--c1:#338ced;--c2:#e76624;--c3:#00a888;--c4:#d28e05;--c5:#e24d8b;--c6:#0aac23;--c7:#9887ef;--c8:#eb6263;color-scheme:dark}}}}
 :root[data-theme="dark"]{{--bg:#11141a;--card:#191e27;--fg:#e4e8ef;--mut:#98a1b1;--line:#2a313d;--acc:#8fb0ff;--accbg:#1c2744;
---ok:#133420;--okf:#7fdc9c;--warn:#372a0e;--warnf:#f2c46b;--bad:#3b1918;--badf:#f59a96;--na:#242a34;--naf:#b3bbca;--sP:#4cc27e;--sF:#ef6b60;--sI:#f0a43f;--sPe:#4a5262;color-scheme:dark}}
+--ok:#133420;--okf:#7fdc9c;--warn:#372a0e;--warnf:#f2c46b;--bad:#3b1918;--badf:#f59a96;--na:#242a34;--naf:#b3bbca;--sP:#4cc27e;--sF:#ef6b60;--sI:#f0a43f;--sPe:#4a5262;--c1:#338ced;--c2:#e76624;--c3:#00a888;--c4:#d28e05;--c5:#e24d8b;--c6:#0aac23;--c7:#9887ef;--c8:#eb6263;color-scheme:dark}}
 *{{box-sizing:border-box}}body{{background:var(--bg);color:var(--fg);font:14px/1.45 var(--sans)}}
 main{{max-width:1280px;margin:0 auto;padding-inline:16px;padding-block:24px 48px;display:grid;gap:20px}}
 h1{{font-size:24px;margin:0;text-wrap:balance}}h2{{font-size:18px;margin:0}}h3{{font-size:15px;margin:0 0 8px;display:flex;gap:8px;align-items:baseline}}
@@ -315,6 +351,13 @@ a{{color:var(--acc);text-decoration:none}}a:hover,a:focus-visible{{text-decorati
 .ok{{background:var(--ok);color:var(--okf)}}.warn{{background:var(--warn);color:var(--warnf)}}.bad{{background:var(--bad);color:var(--badf)}}.na{{background:var(--na);color:var(--naf)}}
 .vacio,.nota{{color:var(--mut);margin:0;font-size:13px}}.nota{{margin-top:6px}}.nota b{{color:var(--fg)}}
 tr.total td{{font-weight:700;border-top:2px solid var(--line)}}
+.gb{{position:relative;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;display:grid;gap:12px}}
+.gb-filas{{display:grid;gap:6px}}.gb-f{{display:grid;grid-template-columns:minmax(120px,260px) 1fr;gap:10px;align-items:center}}
+.gb-n{{text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}}.gb-t{{display:flex;align-items:center;gap:8px;min-width:0}}
+.gb-b{{display:flex;gap:2px;height:14px;flex:none}}.gb-b i{{display:block;height:100%;min-width:3px}}.gb-b i:last-child{{border-radius:0 4px 4px 0}}
+.gb-b i:hover{{outline:2px solid var(--fg);outline-offset:1px}}.gb-v{{font-variant-numeric:tabular-nums;font-weight:600}}
+.gb-tip{{position:absolute;pointer-events:none;background:var(--fg);color:var(--card);font-size:12px;padding:4px 8px;border-radius:6px;white-space:nowrap;z-index:2}}
+.gb-tabla summary{{cursor:pointer;color:var(--acc);font-size:13px;margin:8px 0}}
 @media (prefers-reduced-motion:no-preference){{.card,.tab{{transition:border-color .15s,color .15s}}}}
 </style>
 <main>
@@ -344,6 +387,18 @@ tr.total td{{font-weight:700;border-top:2px solid var(--line)}}
     }});
   }});
   show((location.hash||'').slice(1));
+  document.querySelectorAll('.gb').forEach(function(g){{
+    var tip=g.querySelector('.gb-tip');
+    g.addEventListener('mousemove', function(e){{
+      var t=e.target.closest('[data-tip]');
+      if(!t){{ tip.hidden=true; return; }}
+      tip.textContent=t.dataset.tip; tip.hidden=false;
+      var r=g.getBoundingClientRect();
+      tip.style.left=Math.min(e.clientX-r.left+12, r.width-tip.offsetWidth-8)+'px';
+      tip.style.top=(e.clientY-r.top+14)+'px';
+    }});
+    g.addEventListener('mouseleave', function(){{ tip.hidden=true; }});
+  }});
 }})();
 </script>
 """
